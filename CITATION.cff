@@ -1,0 +1,50 @@
+cff-version: 1.2.0
+message: "If you use Arachne or this artifact, please cite our SC '26 paper."
+type: software
+title: "Arachne: Orchestrating Cascades for Efficient Text-to-Video Model Training"
+version: 1.0.2
+doi: "10.5281/zenodo.21783192"
+abstract: "Artifact containing the source code, pre-generated execution plans, launch scripts, and pinned dependencies for Arachne (SC '26)."
+authors:
+  - family-names: "Yu"
+    given-names: "Peng"
+  - family-names: "Fan"
+    given-names: "Yuankai"
+  - family-names: "Qiu"
+    given-names: "Yang"
+  - family-names: "Li"
+    given-names: "Tian"
+  - family-names: "Chen"
+    given-names: "Bihuan"
+  - family-names: "Chen"
+    given-names: "Yin"
+  - family-names: "Weng"
+    given-names: "Qizhen"
+repository-code: "https://github.com/woshipapa/Arachne_artifact"
+url: "https://ai-infra-team.github.io/Arachne-Page/"
+keywords:
+  - "artifact evaluation"
+  - "distributed training"
+  - "dynamic parallelism"
+  - "video generation"
+preferred-citation:
+  type: conference-paper
+  title: "Arachne: Orchestrating Cascades for Efficient Text-to-Video Model Training"
+  authors:
+    - family-names: "Yu"
+      given-names: "Peng"
+    - family-names: "Fan"
+      given-names: "Yuankai"
+    - family-names: "Qiu"
+      given-names: "Yang"
+    - family-names: "Li"
+      given-names: "Tian"
+    - family-names: "Chen"
+      given-names: "Bihuan"
+    - family-names: "Chen"
+      given-names: "Yin"
+    - family-names: "Weng"
+      given-names: "Qizhen"
+  collection-title: "Proc. Int. Conf. for High Performance Computing, Networking, Storage and Analysis (SC '26)"
+  doi: "10.1109/SC51908.2026.00050"
+  year: 2026
