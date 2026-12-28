@@ -24,6 +24,7 @@ from audit205_cell import (
     delta,
 )
 from audit205_b300 import ROOT, EXP, main as audit_lease, digest, lines, load, check
+from iter205_means import means
 from gates205_r108 import gates, d31, d36, forecasts, mean, pareto
 
 
@@ -521,7 +522,27 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
     base, l1 = [roll[a] for a in ARMS[:2]]
     if not boost_pair:
         only, joint, full = [roll[a] for a in ARMS[2:]]
+    if n >= 42 and not is_video and not boost_pair:
+        from feedback205_units import groups
+
+        units = groups([j for j in jobs if j["arm"] == ARMS[-1]])
+        by_rank = units["rank_windows"]
+        check(
+            full["feedback_evals"] == by_rank["evals"]
+            and full["feedback_rewrites"] == by_rank["rewrites"]
+            and full["holds"] == by_rank["holds"]
+            and full["rollbacks"] == by_rank["rollbacks"]
+            and full["step_downs"] == by_rank["step_downs"]
+            and full["rollbacks_or_vetoes"] == by_rank["rollbacks"] + by_rank["vetoes"],
+            "rank and group feedback drift",
+        )
+        full["feedback_units"] = units
     for q in roll.values():
+        # Keep earlier sealed reports byte-identical. Their per-step view
+        # is a separate supplement linked to the original CSV and receipt.
+        if n >= 42:
+            for metric, value in means(q, base).items():
+                q.setdefault(metric, value)
         q["vs_base"] = delta(q, base)
         q["vs_L1"] = delta(q, l1)
         if not boost_pair:
