@@ -1,0 +1,115 @@
+"""Create a new immutable application index. No rewriting of existing reports."""
+
+import sys
+from plan58 import base_dir, check_list
+from register import read, ARMS, filehash
+
+
+def render(name):
+    base = base_dir()
+    dest = base / "index"
+    dest.mkdir(exist_ok=True)
+    outputs = base / "reports"
+    found = []
+    for folder in sorted(outputs.iterdir()):
+        if not (folder / "audit.json").is_file():
+            continue
+        check_list(folder)
+        data = read(folder / "audit.json")
+        assert data["manifest"] == filehash(base / "raw" / data["name"] / "SHA256SUMS")
+        assert data["progress"] == 300 and data["measured"] == 250
+        found.append(data)
+    assert name in [r["name"] for r in found]
+    path = dest / (name + ".md")
+    with path.open("x") as out:
+
+        def line(s=""):
+            print(s, file=out)
+
+        line("# H200 五组实测索引")
+        line()
+        line(
+            "按运行代号区分首次、独立重跑和顺序对照。每列 Δ 以本次 Base 50 个输入的总量为分母，平均功率以总能耗除以总时间。完整方案双赢要求同时低于 Base、L1 的总时间与总能耗，三赢另要求气泡低于 Base。复核只检查计数、动作和通信记录。原始判定不消除固定顺序偏差，HOLD 不进入合格结论。Balanced 为均衡负对照，单列。通信、硬件动作、闭环与未写频点子集详见每个运行链接。"
+        )
+        line()
+        line("|运行|卡数|单元|顺序|复核|双赢 / 三赢|完整方案 ΔT / ΔE / ΔP / ΔB|")
+        line("|---|---:|---|---|---|---|---|")
+
+        def delta(v):
+            d = v["delta_pct"]
+            return " / ".join(
+                f"{d[k]:+.2f}%" if d[k] is not None else "—"
+                for k in ("T_iter_ms", "E_iter_j", "P_avg_w", "B_gpu_s")
+            )
+
+        for r in found:
+            full = r["arms"]["L2-full"]
+            status = "通过" if r["qualified"] else "HOLD"
+            label = "平衡轮换" if r.get("order") == "balanced" else "固定"
+            line(
+                f"|[{r['name']}](../reports/{r['name']}/README.md)|{r['world']}|{r['cell']}|{label}|{status}|{r['strict_double']} / {r['strict_triple']}|{delta(full)}|"
+            )
+        line()
+        line("## 逐组总量与计数")
+        line()
+        line(
+            "|运行|组别|时间 s|能耗 kJ|P W|B GPU·s|ΔT / ΔE / ΔP / ΔB|改放|FLOP_r|目标 / 写入 / 命中|评估 / 改写 / 降档 / 回滚 / 否决 / 保持|等待 ms|0x4|缓存 / GET / 预取 / H2D|峰值 GiB|"
+        )
+        line("|---|---|" + "---:|" * 13)
+        for r in found:
+            for a in ARMS:
+                v = r["arms"][a]
+                fb = "/".join(
+                    str(v[k])
+                    for k in (
+                        "feedback_evals",
+                        "rewrites",
+                        "step_downs",
+                        "rollbacks",
+                        "vetoes",
+                        "holds",
+                    )
+                )
+                tr = v["transport"]
+                hit = (
+                    "/".join(
+                        str(tr.get(k, 0))
+                        for k in (
+                            "local_cache_hits",
+                            "remote_get_count",
+                            "prefetch_hits",
+                            "parallel_h2d_count",
+                        )
+                    )
+                    if "remote_get_count" in tr
+                    else "—"
+                )
+                line(
+                    f"|{r['name']}|{a}|{v['T_iter_ms'] / 1000:.3f}|{v['E_iter_j'] / 1000:.3f}|{v['P_avg_w']:.1f}|{v['B_gpu_s']:.3f}|{delta(v)}|{v['changed']}/50|{v['FLOP_r']:.4f}|{v['actual_locks']}/{v['clock_writes']}/{v['observed_phases']}|{fb}|{v['cw_wait_ms']:.3f}|{v['c4_frac']:.3%}|{hit}|{v['peak_gib']:.2f}|"
+                )
+        line()
+        line("## 独立留出与原件")
+        line()
+        for r in found:
+            line(f"### {r['name']} · {r['cell']}")
+            line()
+            line("留出 MAPE 对比 [C] 预测与独立 [M] 观测。依次为时间和能耗。")
+            for k, z in r["pilot_errors"].items():
+                line(
+                    f"- {k}（n={z['n']}）为 {z['T_MAPE_pct']:.3f}% / {z['E_MAPE_pct']:.3f}%。"
+                )
+            line(
+                f"- [代码](../../../../experiments/h200-clockstrider/d58) `{r['code']}`，计划清单 `{r['plan_bundle']}`。"
+            )
+            line(
+                f"- [回收文件及复位记录](../raw/{r['name']})清单 `{r['manifest']}`，执行包 `{r['package']}`。"
+            )
+            line(
+                f"- [逐轮审计](../reports/{r['name']}/audit.json) {r['progress']}/300，计量 {r['measured']}/250，异常 {len(r['alerts'])}。"
+            )
+            line()
+    return path
+
+
+if __name__ == "__main__":
+    print(render(sys.argv[1]))
