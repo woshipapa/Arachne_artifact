@@ -13,8 +13,10 @@ import pytest
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+SCRIPTS = HERE.parent / "side_a_r101_r105/papers/atc_clockstrider/scripts"
+sys.path[:0] = [str(SCRIPTS / name) for name in ("common", "atc47", "atc48")
+                if (SCRIPTS / name).is_dir()]
 sys.path.insert(0, str(HERE))
-pytest.importorskip("arachne_closed_loop_v2_r108", reason="Legacy r108 helper is not bundled in this snapshot")
 import arachne_best_r114 as best  # noqa: E402
 import broker_campaign_best_r114 as campaign  # noqa: E402
 
@@ -660,10 +662,14 @@ def test_wired_worker_replay_cpu_doubles_all_240_iterations(monkeypatch, world):
 
 @pytest.fixture(scope="module", params=["h100", "5090"])
 def blocks(request):
+    if not campaign.base.TURNKEY.is_dir():
+        pytest.skip("Sealed local H100/5090 plan bundles are not bundled in standalone public repo")
     return [block for block in campaign.base.matrix(request.param) if block.mode == "4arm"]
 
 
 @pytest.mark.parametrize("index", range(9))
+@pytest.mark.skipif(not campaign.base.TURNKEY.is_dir(),
+                    reason="Sealed local H100/5090 plan bundles are not bundled in standalone public repo")
 def test_all_eighteen_cells_isolated_tar_preflight_and_native_invariants(blocks, index):
     proof = campaign.check_block(blocks[index], include_native=True)
     assert proof["transport"]["max_inflight"] == proof["transport"]["lookahead"] == 2
@@ -694,6 +700,8 @@ def test_check_rejects_staging_outside_temporary_directory(monkeypatch):
 
 
 @pytest.mark.parametrize("family", ["h100", "5090"])
+@pytest.mark.skipif(not campaign.base.TURNKEY.is_dir(),
+                    reason="Sealed local H100/5090 plan bundles are not bundled in standalone public repo")
 def test_staged_disable_flags_survive_isolated_worker(family):
     block = next(b for b in campaign.base.matrix(family) if b.mode == "4arm")
     proof = campaign.check_block(block, extra=["--no-" + name.replace("_", "-")

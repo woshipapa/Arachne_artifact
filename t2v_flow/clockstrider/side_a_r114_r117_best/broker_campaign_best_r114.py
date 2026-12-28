@@ -21,6 +21,9 @@ from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+SCRIPTS = HERE.parent / "side_a_r101_r105/papers/atc_clockstrider/scripts"
+sys.path[:0] = [str(SCRIPTS / name) for name in ("common", "atc47", "atc48")
+                if (SCRIPTS / name).is_dir()]
 sys.path.insert(0, str(HERE))
 import broker_campaign_r105 as base  # noqa: E402
 import arachne_best_r114 as best  # noqa: E402
@@ -45,7 +48,7 @@ def check_block(block, *, include_native=False, profile="best", extra=()):
     flow, _, _, _, _, proof = best.prepare(args)
     files, argv = best.build_package(args, flow, proof)
     require(not any("r111" in name for name in files), "mutable r111 dependency")
-    # All writes, including extraction, are inside a TemporaryDirectory. The
+    # All writes, including extraction, are within a TemporaryDirectory. The
     # archive is exercised rather than just checking the unarchived source tree.
     with TemporaryDirectory(prefix="arachne-best-r114-") as temp:
         stage, isolated = Path(temp) / "stage", Path(temp) / "isolated"

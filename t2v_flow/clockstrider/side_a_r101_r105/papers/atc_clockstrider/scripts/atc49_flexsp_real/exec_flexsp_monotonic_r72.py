@@ -337,7 +337,7 @@ def run_model(spec, datasets, gates, cache, fc, checkpoint, pool, arms, closed_l
 
 
 def verify_staged_bundle(bundle, expected_sha):
-    """Worker-side admission uses the digest admitted by CPU --check.
+    """Worker admission uses the digest admitted by CPU --check.
 
     Archived absolute provenance paths belong to the CPU checkout. They are not
     dereferenced by a staged worker; local runtime modules are pinned separately.

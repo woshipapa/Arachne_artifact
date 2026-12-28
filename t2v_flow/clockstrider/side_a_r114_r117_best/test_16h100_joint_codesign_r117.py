@@ -15,7 +15,8 @@ import pytest
 
 @pytest.fixture
 def prep():
-    return pytest.importorskip("prepare_16h100_live_r117", reason="Live-campaign helper and evidence are not bundled")
+    import prepare_16h100_live_r117
+    return prepare_16h100_live_r117
 import sim_16h100_joint_codesign_r117 as jsim  # noqa: E402
 
 
@@ -36,6 +37,8 @@ def test_r117_cell_order_and_pure_ulysses_menus(prep):
 
 
 def test_r117_gate_honesty_records_hunyuan_pending(prep):
+    if not prep.DEFAULT_BROKER_ROOT.is_dir():
+        pytest.skip("Local 8xH100 live broker receipts are not bundled in standalone public repo")
     ara = prep.collect_completed_arachne_open_loop()
     assert ara["complete"] is False
     assert len(ara["cells"]) == 6

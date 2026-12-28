@@ -29,6 +29,9 @@ from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+SCRIPTS = HERE.parent / "side_a_r101_r105/papers/atc_clockstrider/scripts"
+sys.path[:0] = [str(SCRIPTS / name) for name in ("common", "atc47", "atc48")
+                if (SCRIPTS / name).is_dir()]
 sys.path[:0] = [str(HERE), str(HERE.parent / "atc47")]
 import arachne_closed_loop_v2_r108 as v2  # noqa: E402
 import exec_arachne_upstream_flow_r102 as upstream  # noqa: E402

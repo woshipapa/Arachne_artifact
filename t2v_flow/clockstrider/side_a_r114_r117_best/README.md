@@ -32,23 +32,19 @@ on L1**. Do not use projected results as evidence of those hardware invariants.
 
 ## Dependencies and adaptations
 
-All nine requested Python files are included. Production computations are unchanged.
-The r114 worker requires `arachne_closed_loop_v2_r108`,
-`exec_arachne_upstream_flow_r102`, and their transitive runtime helpers; its campaign
-also requires `broker_campaign_r105`. Some older helpers exist elsewhere in this
-repository, but the complete r108 stack is absent and is not fabricated here.
-The r114 test module explicitly skips at collection when r108 is unavailable.
+The pure-Python import closure is bundled, including
+`prepare_arachne_d46_equal_seed.py`, `arachne_closed_loop_l2_r68.py`,
+`closed_loop_l2_r68.py`, `arachne_closed_loop_v2_r108.py`, `profiles_r108.json`,
+`h100_atc47_exec_ga_dags_v4.py`, `prepare_16h100_live_r117.py`, and the host-free
+`launch_profiles_r53.py` stub. The r114 modules resolve the bundled helpers
+automatically. The r117 menus and receipt reader import without the site runner;
+site execution raises a clear error when that runner is absent.
 
-Two r117 campaign tests require `prepare_16h100_live_r117` and historical evidence;
-a fixture explicitly skips only those tests when the helper is unavailable. The
-four standalone simulator tests still execute. The r115 offline smoke test requires
-the external historical notes tree (reports, profiles, and specification); it skips
-when that specification is absent. All original assertions remain intact. Offline
-evaluation retains its relative notes-tree lookup and needs the actual evidence
-supplied in that layout. No private absolute paths or substitute evidence are used.
+Pure-code behavioral tests run on CPU. Tests requiring sealed local plan bundles,
+live broker receipts, or the historical r115 notes tree skip when those inputs
+are absent. No substitute evidence is supplied.
 
-Run `~/.venvs/svc/bin/pytest -q` against the three `test_*.py` files in this directory.
-The r115 benchmark defaults to simulation; live mode is outside this validation.
+Run `~/.venvs/svc/bin/pytest -q t2v_flow/clockstrider/test_clockstrider_arachne.py t2v_flow/clockstrider/side_a_r114_r117_best` from the repository root.
 
 `SHA256SUMS` covers every other file in this directory, using relative filenames;
 the manifest itself is excluded to avoid a self-referential digest.
