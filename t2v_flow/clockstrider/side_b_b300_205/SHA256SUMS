@@ -2,6 +2,7 @@
 f1240f9a4a9218ffc812b30864ca8e1a012e4fa6cd51070a3190e8d1a088e0f7  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/canonical.py
 9e3e30fefbb9004732feece2c8cb650ceea4da614becc5b09b985f4328456174  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/device.py
 ba37b67a02d3e9dc010f8d378d35a5b98e408952b356bff281c86c6b5720e473  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/native.py
+cc6e0fc9ebf1b3e305f68169f1b0a655e96d6350eb14fa1b7566b7eaa24b8b54  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/phase_ticks.py
 279317b110549ea8d1a4ba87c034810689d56ece0983953d8dcebb4421ea1c92  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/physics.py
 e2864b947e65a617a7b6d9ac47232faaee8eff468ab6aac6e025a4699d218509  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/plan.py
 f1056ddfb350ebbd56a5630ad6a2b97aa026c0f55dd1a882323beb5ea4706bd6  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/policy.py
@@ -9,7 +10,7 @@ f1056ddfb350ebbd56a5630ad6a2b97aa026c0f55dd1a882323beb5ea4706bd6  experiments/b3
 feb93123e0f53e4046ac1233f3be1dec9758fb6b54fdf7b38c2cb4f396d3c7ee  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/qualify_groups.py
 089bc4708fd7d1aa575cce4322e6ef9e2284969c696d6716ac6d3039951d0ac6  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/replay.py
 010f18f5574859c47841060321df271c9b994e8b2ecca08bf1926cc785800bc6  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/report.py
-937caa0d3c25ce580b8bc3438e11fbebebfd25c170f7ffb3661c923c4f445a7d  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/switch_probe.py
+813f767a231b4f55ac3b29f21be72588997619cf4e2aa6aa27691f0578660bdf  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/switch_probe.py
 e561563bf479a3b0ae6aa8cd75c5b40733b7f8db3a651095fe1fe84542e8b50d  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/test_ara.py
 33d328c2fc7ea06663fa8e37d8ca93224be9f95df63db52a81da77cb5e91ffdf  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/test_boost_pair.py
 dc281a181faeabe6759264d42303236303d16ea69e5b6a478c33efd746933623  experiments/b300-atc-26-video-varlen-dp4-all8gpu/b300v58/arachne/test_tracker.py
@@ -32,6 +33,7 @@ e23ed232c63cda0e3bfbc61d823a6a9b77abae30da445145f5074bf50c616ae0  experiments/b3
 4445ade727110947345e96b789b32dfb7d66ea0a26bf93e1281dc601a2b5fbf9  tools/audit205_cell.py
 7f57f648dc9c89a0bc546d5ee376d1c82872249bd5fde274fd3d6c0dc1bb45ba  tools/audit205_r108_cell.py
 47081156970fa14ae2f7bcedb77a8c65f0d6ccff66e6fccb2ed49f7b1c4e35c2  tools/audit205_switch.py
+15076a190af00e4f2aa3c559778114cbfff438e024b88ed5b9dd2912e047635c  tools/audit205_ticks.py
 c8de8a1b6b576a886615363283c10a9869e2804a674712d168cac8df82dadb5d  tools/check205_plan_r108.py
 4b232aa24f11bec05858131cc3e925e670d365cb8dd11e1508aa6c2a5903ea27  tools/gates205_r108.py
 657ee08fb69cbff0d7a7a13ae5008ad8843309aed164f1e15f15d3ce8818c966  tools/margin205_r108.py

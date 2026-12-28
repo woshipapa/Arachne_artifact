@@ -64,7 +64,7 @@ def schedule(mode):
             )
 
 
-def run(path, out):
+def run(path, out, cycle_trace=False):
     layouts = roster(path)
     with ExitStack() as stack:
         torch, dist, nv, handle, dev, rank = init()
@@ -147,8 +147,20 @@ def run(path, out):
                 iterations += 32
             return iterations
 
+        timing = None
+        if cycle_trace:
+            from phase_ticks import Trace
+
+            timing = Trace(torch, dev)
+            stack.callback(timing.close)
+
         def transition(spec, target, reset):
+            traced = timing is not None and rank in spec["ranks"]
             dist.barrier()
+            if traced:
+                timing.start()
+            if cycle_trace:
+                streaming(40_000_000, spec["load"])
             t0 = monotonic_ns()
             if rank == 0:
                 submitted = monotonic_ns()
@@ -170,6 +182,7 @@ def run(path, out):
                 dict(
                     rank=rank,
                     begin_ns=t0,
+                    **(dict(ticks=timing.finish()) if traced else {}),
                     end_ns=end,
                     iterations=iterations,
                     sm_mhz=nv.nvmlDeviceGetClockInfo(handle, nv.NVML_CLOCK_SM),
@@ -272,5 +285,6 @@ if __name__ == "__main__":
     p.add_argument("--execute", action="store_true", required=True)
     p.add_argument("--plan", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--cycle-trace", action="store_true")
     args = p.parse_args()
-    run(args.plan, args.out)
+    run(args.plan, args.out, args.cycle_trace)
