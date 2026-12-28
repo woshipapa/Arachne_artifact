@@ -184,7 +184,7 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
     path = raw / "replay" if is_video else raw
     sys.path.insert(0, str(B / ("arachne" if is_video else "flex")))
     sys.path.insert(0, str(B))
-    from switchbook import ENV, read_profile, video_edges
+    from switchbook import ENV, cycle_edges
 
     sealed = load(plan)
     controller = sealed["clock"]["controller"] if is_video else sealed["transition"]
@@ -192,18 +192,12 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
     check(
         block["video_nccl"] == ENV
         and block["switch_sha256"] == controller["profile_sha256"]
-        and (
-            (
-                block["entry_ms"] == controller["switch_ms"]
-                and block["release_ms"] == controller["reset_ms"]
-                and block["cycle_sha256"] == controller["cycle_sha256"]
-                and controller == video_edges(source, source.with_name("ticks.json"))
-            )
-            if is_video
-            else (
-                block["switch_ms_each_way"] == controller["switch_ms"]
-                and controller == read_profile(source, "flex")
-            )
+        and block["entry_ms"] == controller["switch_ms"]
+        and block["release_ms"] == controller["reset_ms"]
+        and block["cycle_sha256"] == controller["cycle_sha256"]
+        and controller
+        == cycle_edges(
+            source, source.with_name("ticks.json"), "video" if is_video else "flex"
         ),
         "uncosted or different controller",
     )
@@ -271,6 +265,7 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         cell_id = detail["res"]
         tape = [j["clips"] for j in load(plan)["plans"]]
     else:
+        from prime205_flex import prove
         from audit import audit
         from layout import ARMS
 
@@ -609,16 +604,10 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         D36_scope="Disjoint elapsed GPU seconds. Exposed host waits quantify direct DVFS blocking only. Transfer includes exposed GET and VAE gather. PG construction is outside the trial. A2A and gradient SUM use their realized intervals. No causal attribution of overlapped work.",
         legacy_full_not_slower_than_l1=None if boost_pair else full["T_s"] <= l1["T_s"],
         preregistered_switch_profile=controller["profile_sha256"],
-        **(
-            dict(
-                controller_edge_sha256=controller["cycle_sha256"],
-                priming=detail["priming"],
-                entry_ms=controller["switch_ms"],
-                release_ms=controller["reset_ms"],
-            )
-            if is_video
-            else {}
-        ),
+        controller_edge_sha256=controller["cycle_sha256"],
+        entry_ms=controller["switch_ms"],
+        release_ms=controller["reset_ms"],
+        priming=detail["priming"] if is_video else prove(data, sealed, True),
         anchor_and_replay_errors_separate=True,
         release_scope="Arachne includes phase resets in T and E. FlexSP releases the final vector after T and E. In both systems the secondary window ends after two consecutive default Boost readbacks on the local device, before gathering the confirmation records.",
         measurement_scope="Independent Boost diagnostic. 10 warmups excluded, 50 measurements each of Native and L1 only. Three L2 arms unmeasured. Never pooled."

@@ -201,18 +201,14 @@ def report(plan):
     sealed = load(plan)
     v = sealed["schema"] == "b300.ara.plan.r108.1"
     sys.path[:0] = [str(B), str(B / ("arachne" if v else "flex"))]
-    from switchbook import read_profile, video_edges
+    from switchbook import cycle_edges
 
     ctrl = sealed["clock"]["controller"] if v else sealed["transition"]
     source = B / "profiles" / ("p" + str(int(ctrl["run"]))) / "switch.json"
     check(
-        (
-            video_edges(source, source.with_name("ticks.json"))
-            if v
-            else read_profile(source, "flex")
-        )
+        cycle_edges(source, source.with_name("ticks.json"), "video" if v else "flex")
         == ctrl,
-        "unverified transition table",
+        "unverified direction profile",
     )
     cells = video(plan) if v else text_model(plan)
     for ds, r in cells.items():

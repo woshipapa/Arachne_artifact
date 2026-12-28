@@ -31,38 +31,7 @@ def available_time(parents, durations):
     return [x - y for x, y in zip(due, begin, strict=True)]
 
 
-def bound(index, task, w, f, observed, boost, locked, latest, reserve):
-    t0, e0 = boost
-    t, e = locked
-    if w < 1 or min(t0, e0, t, e) <= 0 or reserve < 0:
-        raise ValueError("invalid quote")
-    # Energy is total joules across the gang. A two-sided transition
-    # charges two intervals at 1100 W per participating board.
-    thresholds = dict(
-        duration=min(t0, t) / 10,
-        net_energy=(e0 - e) / (2 * w * 1.1),
-        guarded_path=(latest - max(t0, t) - reserve) / 2,
-    )
-    max_ms = min(thresholds.values())
-    return dict(
-        index=index,
-        task=task,
-        sp=w,
-        mhz=f,
-        measured_ms=observed,
-        boost_ms=t0,
-        locked_ms=t,
-        gross_saving_j=e0 - e,
-        path_budget_ms=latest,
-        reserve_ms=reserve,
-        thresholds=thresholds,
-        limiting=min(thresholds, key=thresholds.get),
-        upper_ms=max_ms,
-        headroom_ms=None if observed is None else max_ms - observed,
-    )
-
-
-def video_bound(index, task, w, f, observed, release, boost, locked, latest, reserve):
+def edge_bound(index, task, w, f, observed, release, boost, locked, latest, reserve):
     """Entry ceiling conditional on the independently priced release."""
     t0, e0 = boost
     t, e = locked
@@ -71,7 +40,7 @@ def video_bound(index, task, w, f, observed, release, boost, locked, latest, res
         or reserve < 0
         or (observed is None) != (release is None)
     ):
-        raise ValueError("invalid video price")
+        raise ValueError("invalid price")
     # Reconstruct costs without the planner. In J/ms, 1.1 is per board
     # peak power and .237 the model's idle board power.
     fixed = 15 * (max(0, w * 1.1 - e / t) + w * (1.1 - 0.237))
@@ -120,7 +89,7 @@ def video(doc, check, cell, arm):
             for mhz, locked in quotes.items():
                 f = int(mhz)
                 if low <= f < task["measured_boost_ceiling"]:
-                    yield video_bound(
+                    yield edge_bound(
                         p["iter"],
                         i,
                         task["sp"],
@@ -180,12 +149,13 @@ def text(doc, model, cell, arm):
                     continue
                 # A wider mask cannot reduce the validated per-end charge.
                 switch = doc["transition"]["switch_ms"][str(w)]
-                yield bound(
+                yield edge_bound(
                     pos,
                     i,
                     w,
                     f,
                     switch,
+                    doc["transition"]["reset_ms"][str(w)],
                     base,
                     locked,
                     group["forecast"]["T_ms"],
@@ -235,8 +205,7 @@ def analyze(path):
         plan_sha256=digest,
         model=model,
         interpretation="[C] Single warm task. Upper bound on entry with the independent measured release. Entry overlaps active work. Apply 15 ms whole-board premiums over already integrated active and idle energy. Charge the additional Boost prefix, and reserve both full timing edges and training LOO in the DAG. Missing observations never imply admission."
-        if is_video
-        else "[C] Optimistic per-end ceilings on individually warm, supported, sub-Boost offers. Negative means infeasible even at zero latency. Equality is not admission. A simultaneous text mask may cost more. The policy, CPU admission and all hardware gates remain unchanged.",
+        " The bound applies to a single gang. Concurrent FlexSP changes incur the independently measured total mask cost.",
         cells=sets,
     )
 
