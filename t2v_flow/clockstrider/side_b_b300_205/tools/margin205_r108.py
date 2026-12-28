@@ -179,6 +179,14 @@ def text(doc, model, cell, arm):
                         / (1 + max(u[h["sp"], 0] for h in group["groups"])),
                         max(
                             doc["transition"]["readback_ms"][str(w)],
+                            doc["transition"]
+                            .get("control_margins", {})
+                            .get(str(w), {})
+                            .get("entry_ms", 0),
+                            doc["transition"]
+                            .get("control_margins", {})
+                            .get(str(w), {})
+                            .get("release_ms", 0),
                             switch or 15,
                             doc["transition"]["reset_ms"][str(w)] or 15,
                         ),

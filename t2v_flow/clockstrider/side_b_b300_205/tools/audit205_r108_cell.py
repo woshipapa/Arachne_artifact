@@ -128,10 +128,10 @@ def contrasts(video, data, diagnostics, arms, roll, tape_rows):
     return results
 
 
-def cell(n, meter, out):
+def cell(n, meter, out, *, actions=False):
     lease = audit_lease(n)
     check(lease["node_rc"] == 0, "failed block cannot enter the five arm panel")
-    return reconstruct(n, meter, out, lease, False)
+    return reconstruct(n, meter, out, lease, False, actions=actions)
 
 
 def pair(n, meter, out):
@@ -141,7 +141,7 @@ def pair(n, meter, out):
     return reconstruct(n, meter, out, lease, False, boost_pair=True)
 
 
-def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
+def reconstruct(n, meter, out, lease, hold, *, boost_pair=False, actions=False):
     check((lease["node_rc"] != 0) == hold, "failed run must remain HOLD")
     raw = ROOT / "results" / EXP / f"run-{n}" / "artifacts/outputs"
     details = load(raw / "details.json")
@@ -194,6 +194,8 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
             block.get("release_policy") == sealed.get("release_policy"),
             "cap expiry omitted or changed",
         )
+    if "control_margins" in controller:
+        from control_envelope import text_edges as cycle_edges
     source = B / "profiles" / ("p" + str(int(controller["run"]))) / "switch.json"
     check(
         block["video_nccl"] == ENV
@@ -646,7 +648,7 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         priming=detail["priming"] if is_video else prove(data, sealed, True),
         anchor_and_replay_errors_separate=True,
         release_scope="FlexSP returns to Boost inside T,E. The secondary window includes two passive Boost reads. Fan-in is a proxy from the same-node monotonic epoch plus pre-reduction CUDA duration. Independent reads between reset ACK and this proxy are separate evidence."
-        if sealed.get("release_policy")
+        if not is_video and sealed.get("release_policy")
         else "Arachne includes phase resets in T and E. FlexSP releases the final vector after T and E. In both systems the secondary window ends after two consecutive default Boost readbacks on the local device, before gathering the confirmation records.",
         measurement_scope="Independent Boost diagnostic. 10 warmups excluded, 50 measurements each of Native and L1 only. Three L2 arms unmeasured. Never pooled."
         if boost_pair
@@ -659,7 +661,9 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         plan_sha256=block["plan_sha256"],
         workload_sha256=digest(json.dumps(tape, separators=(",", ":")).encode()),
         run=n,
-        definition="Top-level lock counts are nonzero applied rank windows. In the arm table, Arachne planned and applied counts are gangs, FlexSP uses rank iterations. Only clock_writes and lock_writes count verified physical commands. Sample coverage follows controller acknowledgment until compute end or an earlier reset submission.",
+        definition="Top-level lock counts are nonzero applied rank windows. In the arm table, Arachne planned and applied counts are gangs, FlexSP uses rank iterations. Only clock_writes and lock_writes count verified physical commands. Sample coverage follows controller acknowledgment until compute end or an earlier reset submission."
+        if not is_video and sealed.get("release_policy")
+        else "Top-level lock counts are nonzero applied rank windows. In the arm table, Arachne planned and applied counts are gangs, FlexSP uses rank iterations. Only clock_writes and lock_writes count verified physical commands. Sample coverage follows controller acknowledgment through compute end.",
         warmup=10,
         measured=50,
         FLOP_r=1.0,
@@ -705,6 +709,70 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         observer_sha256=meter_sha,
         **activity,
     )
+    if actions:
+        # Require a complete partition of the hardware commands by ordinary
+        # task windows. A future controller with extra actions needs a new
+        # attribution rule before it can use this receipt.
+        check(not boost_pair, "action coverage requires five arms")
+        for arm, entry in roll.items():
+            selected = [j for j in jobs if j["arm"] == arm]
+            active = retained = commands = 0
+            for step in selected:
+                if is_video:
+                    phases = [p for r in step["ranks"] for p in r["phases"]]
+                    kept = sum("retained_from" in p for p in phases)
+                    check(
+                        kept == step["retained_rank_phases"]
+                        and all(
+                            p["target_mhz"] == p["requested_mhz"] > 0
+                            for p in phases
+                            if "retained_from" in p
+                        ),
+                        "unexplained retention",
+                    )
+                    targets = sum(bool(p["target_mhz"]) for p in phases)
+                    check(
+                        step["lock_writes"] == targets - kept, "unattributed video lock"
+                    )
+                else:
+                    kept = 0
+                    targets = sum(bool(f) for f in step["requested"])
+                    receipt = step["receipt"]
+                    if targets:
+                        check(
+                            receipt
+                            and receipt["targets"] == step["requested"]
+                            and receipt["lock_writes"] == targets,
+                            "unattributed text lock",
+                        )
+                    else:
+                        check(receipt is None, "unexpected Boost transaction")
+                check(
+                    step["clock_writes"] == 2 * (targets - kept),
+                    "new clock action needs explicit attribution",
+                )
+                commands += step["clock_writes"]
+                active += targets
+                retained += kept
+            check(
+                len(selected) == 50
+                and entry["clock_writes"] == commands
+                and entry["lock_writes"] == active - retained
+                and entry["locked_rank_windows"] == active,
+                "action partition",
+            )
+            entry.update(
+                same_target_retained=retained,
+                inherited_hold=0,
+                tail_parking=0,
+            )
+        info["action_units"] = (
+            "Measured rank phases. same_target_retained counts an explicitly targeted "
+            "phase with an earlier continuing lock. inherited_hold refers only to a short "
+            "untargeted middle phase. tail_parking requires a separate post-obligation "
+            "clock interval. Neither latter action is enabled in this executor. "
+            "Every measured lock and reset is assigned to a targeted task."
+        )
     if not boost_pair:
         info["R110_cell_without_mape"] = pareto(info)
     out.mkdir(exist_ok=True, parents=True)
@@ -740,5 +808,10 @@ if __name__ == "__main__":
     parser.add_argument("--meter", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--boost-pair", action="store_true")
+    parser.add_argument("--actions", action="store_true")
     args = parser.parse_args()
-    (pair if args.boost_pair else cell)(args.run, args.meter, args.out)
+    if args.boost_pair:
+        check(not args.actions, "pair")
+        pair(args.run, args.meter, args.out)
+    else:
+        cell(args.run, args.meter, args.out, actions=args.actions)

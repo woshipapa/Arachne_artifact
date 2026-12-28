@@ -177,6 +177,16 @@ def verify_windows(doc, model, rows, arms):
                 [s, r]
                 + [profile["readback_ms"][str(w)] for w in action["confirmed_subsets"]]
             )
+            entry = s
+            if "control_margins" in profile:
+                tail = profile["control_margins"][str(w_total)]
+                entry = tail["entry_ms"]
+                hold = max(hold, entry, tail["release_ms"])
+                check(
+                    d["entry_budget_ms"] == entry
+                    and d["post_ack_ms"] == tail["post_ack_ms"],
+                    "bad tail budget",
+                )
             wall = row["actions"][ref]["forecast"]["T_ms"]
             peer = wall / (1 + max(u[g["sp"], 0] for g in groups))
             stop = d["release_ms"]
@@ -206,7 +216,8 @@ def verify_windows(doc, model, rows, arms):
                     )
                     net = part * (e0 - ec) - extra
                     reduced = min(
-                        1 - s / (t0 / (1 + u[w, 0])), (stop - s) / (tc * (1 + u[w, f]))
+                        1 - entry / (t0 / (1 + u[w, 0])),
+                        (stop - entry) / (tc * (1 + u[w, f])),
                     )
                     cautious = reduced * (e0 - ec) - extra
                     check(
@@ -305,6 +316,8 @@ def report(plan):
     from switchbook import cycle_edges
 
     ctrl = sealed["clock"]["controller"] if v else sealed["transition"]
+    if "control_margins" in ctrl:
+        from control_envelope import text_edges as cycle_edges
     source = B / "profiles" / ("p" + str(int(ctrl["run"]))) / "switch.json"
     check(
         cycle_edges(source, source.with_name("ticks.json"), "video" if v else "flex")
