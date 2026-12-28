@@ -180,7 +180,13 @@ def transitions(rank):
             cursor += 1
         else:
             assert "superseded_reset" not in exit_call
-            assert exit_call["submitted"] >= g[-1]["end"]
+            if "terminal" in g[-1]:
+                from terminal.evidence import marker
+
+                assert g[-1] is rank["phases"][-1]
+                marker(g[-1], exit_call)
+            else:
+                assert exit_call["submitted"] >= g[-1]["end"]
             cursor += 2
         yield g, call, exit_call
     assert cursor == len(writes) and not direct

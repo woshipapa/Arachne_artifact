@@ -61,6 +61,14 @@ class Arachne:
         self.runtime = runtime(device, groups, plan["parameters"]["transport"])
         try:
             self.prime_pool(plan, gather)
+            self.terminal = None
+            if "terminal" in plan.get("chronology", {}):
+                from terminal.dispatch import create, VERSION
+
+                assert (
+                    self.per_rank and plan["chronology"]["terminal"]["mode"] == VERSION
+                )
+                self.terminal = create(self.net)
         except BaseException:
             self.runtime.close()
             raise
@@ -145,11 +153,17 @@ class Arachne:
             if op == "VAE":
                 shard = net.encode(t, seed)
             else:
+                if self.terminal is not None and not upcoming:
+                    self.terminal.begin(clock, targets[i])
                 length = net.dit(t, latent, seed)
                 del latent
             torch.cuda.current_stream(self.dev).synchronize()
             z = ns()
-            if i not in chain:
+            terminal = None
+            if self.terminal is not None and op == "DIT" and not upcoming:
+                assert i not in chain
+                terminal = self.terminal.finish()
+            elif i not in chain:
                 clock.submit(0, "release")
             if op == "VAE":
                 latent = net.reconstruct(t, shard)
@@ -177,6 +191,8 @@ class Arachne:
                     local_tokens=length if op == "DIT" else None,
                 )
             )
+            if terminal is not None:
+                phases[-1]["terminal"] = terminal
             if self.by_target:
                 phases[-1]["held_from"] = links.get(i)
             events.extend([("handoff", body), ("active", z)])
@@ -201,4 +217,8 @@ class Arachne:
         assert stats["allocations"] == stats["registered"] == self.pool_capacity
 
     def close(self):
-        self.runtime.close()
+        try:
+            if self.terminal is not None:
+                self.terminal.close()
+        finally:
+            self.runtime.close()

@@ -120,6 +120,10 @@ def meter_checks(raw, streams):
                 else 0
             )
             assert actual == p["observed"]
+        if any("terminal" in p for p in r["phases"]):
+            from terminal.evidence import attach
+
+            attach(r, samples, verify=True)
 
 
 def audit(rawdir):
@@ -343,6 +347,8 @@ def audit(rawdir):
         from site58 import matched
 
         more["paired_devices"] = matched(rawdir, plan)
+        if "terminal" in plan["chronology"]:
+            more["terminal"] = plan["chronology"]["terminal"]
         if "flex_timing" in plan["chronology"]:
             assert fb.last == 59 and fb.pending is None
             more["flex_timing"] = plan["chronology"]["flex_timing"]

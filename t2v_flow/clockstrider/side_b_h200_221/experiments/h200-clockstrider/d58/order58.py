@@ -121,6 +121,10 @@ def original(path, plan):
     assert filehash(cap) == source["parent"]
     assert read(cap) == {k: v for k, v in plan.items() if k != "chronology"}
     validate(plan)
+    if "terminal" in source:
+        from terminal.envelope import check
+
+        check(plan)
     if "flex_timing" in source:
         from causal58 import REGISTRATION, enabled
 

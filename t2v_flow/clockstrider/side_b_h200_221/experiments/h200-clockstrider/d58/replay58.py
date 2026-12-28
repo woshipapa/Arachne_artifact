@@ -215,6 +215,16 @@ def measurements(plan, source, tasks, targets, rows, feedback, arm):
     call_ms = max((x["call_ns"] for x in writes), default=0.0) / 1e6
     E = sum(r["mj"] for r in rows) / 1e3
     status = []
+    if "terminal" in plan.get("chronology", {}):
+        from terminal.evidence import flags
+
+        status.extend(flags(plan, tasks, rows))
+    else:
+        assert all(
+            "terminal" not in p and "terminal_dwell" not in p
+            for r in rows
+            for p in r["phases"]
+        )
     if queue_ms > 5:
         status.append("clock_queue_gt5")
     if continuity.get("slot_wait_ms", 0) > 5:
@@ -280,6 +290,10 @@ def perform(engine, source, tasks, targets, clock, board, gather):
         p["observed"] = (
             sum(abs(v[1] - p["target"]) <= 15 for v in points) if p["target"] else 0
         )
+    if any("terminal" in p for p in raw["phases"]):
+        from terminal.evidence import attach
+
+        attach(raw, board.last_points, verify=False)
     engine.finish(raw)
     return gather(raw)
 

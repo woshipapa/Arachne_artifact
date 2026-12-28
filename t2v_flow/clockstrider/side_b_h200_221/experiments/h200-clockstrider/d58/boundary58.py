@@ -52,7 +52,13 @@ def inspect_rank(meter, rank, following):
             ]
             assert len(hits) == phase["observed"]
         else:
-            assert submit >= hi
+            if "terminal" in phase:
+                from terminal.evidence import marker
+
+                assert phase is rank["phases"][-1]
+                marker(phase, cmd)
+            else:
+                assert submit >= hi
             hits = []
         late = end > b
         cross = end >= following["pre"] if following else None

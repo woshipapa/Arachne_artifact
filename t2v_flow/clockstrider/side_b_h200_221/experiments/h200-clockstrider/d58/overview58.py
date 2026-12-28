@@ -12,6 +12,14 @@ def release_family(r, plan):
     assert plan["canonical"] and r["order"] == "balanced"
     order = plan["chronology"]
     if plan["kind"] == "video":
+        if "terminal" in order:
+            from terminal.dispatch import VERSION as terminal_version
+
+            assert latest(plan) and "video_init" not in order
+            assert r["terminal"] == order["terminal"]
+            assert r["terminal"]["mode"] == terminal_version
+            assert r["terminal"]["purpose"] == "engineering_validation"
+            return terminal_version + "-validation"
         if "video_init" in order:
             from video_init58 import MODE as diagnostic_mode
 
