@@ -151,6 +151,11 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         and ("--boost-pair" in block["argv"]) == boost_pair,
         "explicit diagnostic argument required",
     )
+    mirror = block.get("reverse_pair", False)
+    check(
+        mirror is ("--reverse-pair" in block["argv"]) and (boost_pair or not mirror),
+        "order not enrolled",
+    )
     if boost_pair:
         check(
             is_video
@@ -197,7 +202,7 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
 
         if boost_pair:
             ARMS = ARMS[:2]
-        detail = audit(plan, path, boost_pair=boost_pair)
+        detail = audit(plan, path, boost_pair=boost_pair, reverse_pair=mirror)
         totals = detail["totals"]
         data = lines(path / "ranks.jsonl")
         journal = lines(raw / "clock.jsonl")

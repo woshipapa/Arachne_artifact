@@ -339,16 +339,25 @@ def arms_for(path, b, pair):
     return ARMS[:2]
 
 
-def trial_order(plan, pair):
+def pair_order(mirror):
+    if mirror:
+        return "L1, Native on even indices. Native, L1 on odd indices."
+    return PAIR_ORDER
+
+
+def trial_order(plan, pair, mirror=False):
+    require(pair or not mirror, "reversal is restricted to a held Boost diagnostic")
     if not pair:
         return schedule(plan)
-    return ARMS[:2][::-1] if plan["iter"] % 2 else ARMS[:2]
+    return ARMS[:2][::-1] if bool(plan["iter"] % 2) != mirror else ARMS[:2]
 
 
 def run(args, b):
     from b300_clock import Clocks
 
     pair = getattr(args, "boost_pair", False)
+    mirror = getattr(args, "reverse_pair", False)
+    require(pair or not mirror, "reversal is restricted to Boost diagnostics")
     arms = arms_for(args.plan, b, pair)
     env = init()
     torch, dist, nv, handle, dev, rank = env
@@ -360,7 +369,7 @@ def run(args, b):
         stack.callback(clock.close)
         writer = stack.enter_context(ThreadPoolExecutor(max_workers=1))
         names = [None] * WORLD
-        dist.all_gather_object(names, (b["plan_sha256"], arms))
+        dist.all_gather_object(names, (b["plan_sha256"], arms, mirror))
         require(len(set(names)) == 1, "plan disagreement")
         if rank == 0:
             args.out.mkdir(parents=True, exist_ok=False)
@@ -398,7 +407,7 @@ def run(args, b):
         controller = Controller()
         measurements = {a: [] for a in arms}
         for plan in b["plans"]:
-            for arm in trial_order(plan, pair):
+            for arm in trial_order(plan, pair, mirror):
                 offers = controller.offer(plan, arm)
                 if pair:
                     require(
@@ -492,7 +501,7 @@ def run(args, b):
             delta_pct=delta_pct,
             canonical=b["canonical"],
             switch=b["clock"]["controller"],
-            arm_order=PAIR_ORDER if pair else b["schedule"],
+            arm_order=pair_order(mirror) if pair else b["schedule"],
             native_fit_locked_rows=sum(k[-1] != 0 for k in b["native_keys"]),
             r=1,
             calibration_sha256=b["calibration_sha256"],
@@ -549,6 +558,7 @@ def main():
     p.add_argument("--out", type=Path)
     p.add_argument("--execute", action="store_true")
     p.add_argument("--boost-pair", action="store_true")
+    p.add_argument("--reverse-pair", action="store_true")
     args = p.parse_args()
     b = verify(args.plan)
     if args.execute:

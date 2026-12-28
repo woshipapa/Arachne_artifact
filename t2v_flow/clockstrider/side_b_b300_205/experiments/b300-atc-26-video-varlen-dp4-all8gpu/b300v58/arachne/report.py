@@ -11,7 +11,7 @@ from statistics import mean, median, pstdev
 
 from policy import Controller, graph, verify
 from protocol import ARMS, WORLD, digest, dump, require
-from replay import summarize, arms_for, trial_order, PAIR_SCOPE, PAIR_ORDER
+from replay import summarize, arms_for, trial_order, PAIR_SCOPE, pair_order
 
 
 def rows(path):
@@ -47,7 +47,8 @@ def difference(t, b):
     )
 
 
-def audit(path, folder, *, boost_pair=False):
+def audit(path, folder, *, boost_pair=False, reverse_pair=False):
+    require(boost_pair or not reverse_pair, "unexpected diagnostic order")
     b = verify(path)
     arms = arms_for(path, b, boost_pair)
     result = json.loads(
@@ -58,7 +59,7 @@ def audit(path, folder, *, boost_pair=False):
         require(
             result["scope"] == PAIR_SCOPE
             and result["eligible_for_panel"] is False
-            and result["arm_order"] == PAIR_ORDER
+            and result["arm_order"] == pair_order(reverse_pair)
             and result["missing_arms"] == list(ARMS[2:])
             and all(
                 result[k] is None
@@ -90,7 +91,7 @@ def audit(path, folder, *, boost_pair=False):
     routes = defaultdict(Counter)
     delivered = defaultdict(lambda: defaultdict(list))
     for p in b["plans"]:
-        for arm in trial_order(p, boost_pair):
+        for arm in trial_order(p, boost_pair, reverse_pair):
             rec, beat = next(raw), next(beats)
             ranks = rec.pop("ranks")
             require(
@@ -300,5 +301,15 @@ if __name__ == "__main__":
     p.add_argument("--plan", type=Path, required=True)
     p.add_argument("--replay", type=Path, required=True)
     p.add_argument("--boost-pair", action="store_true")
+    p.add_argument("--reverse-pair", action="store_true")
     args = p.parse_args()
-    print(dump(audit(args.plan, args.replay, boost_pair=args.boost_pair)))
+    print(
+        dump(
+            audit(
+                args.plan,
+                args.replay,
+                boost_pair=args.boost_pair,
+                reverse_pair=args.reverse_pair,
+            )
+        )
+    )

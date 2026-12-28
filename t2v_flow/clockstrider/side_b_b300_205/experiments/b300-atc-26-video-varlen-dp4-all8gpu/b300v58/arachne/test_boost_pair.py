@@ -21,6 +21,15 @@ class PairTest(unittest.TestCase):
         for i in range(60):
             self.assertEqual(set(trial_order({"iter": i}, False)), set(ARMS))
 
+    def test_mirror(self):
+        for i in range(60):
+            p = {"iter": i}
+            self.assertEqual(
+                trial_order(p, True, True), tuple(reversed(trial_order(p, True)))
+            )
+            with self.assertRaises(ValueError):
+                trial_order(p, False, True)
+
     def test_hold_binding(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "plan.json"

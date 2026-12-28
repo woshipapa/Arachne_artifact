@@ -63,9 +63,15 @@ def validate(task):
     require("--execute" in plan["argv"] and "--run" not in plan["argv"], "worker mode")
     pair = plan.get("diagnostic_pair", False)
     require(pair is ("--boost-pair" in plan["argv"]), "unregistered pair")
+    reverse = plan.get("reverse_pair", False)
+    require(
+        reverse is ("--reverse-pair" in plan["argv"]) and (pair or not reverse),
+        "unregistered reversal",
+    )
     if pair:
         require(
             plan["worker"] == "arachne/replay.py"
+            and (not reverse or 0 < plan["mirror_of_run"] < plan["run"])
             and plan["arms"] == ["Native", "L1"]
             and plan["excluded_from_panel"] is True
             and plan["plan_counts"]["replanned"] > 0
