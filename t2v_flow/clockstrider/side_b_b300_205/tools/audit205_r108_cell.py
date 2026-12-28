@@ -344,7 +344,9 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
             )
             planned = t["planned_gangs"]
             applied = t["lock_gangs"]
-            check(t["lock_writes"] == locks, "missed rank")
+            from check205_delivery import video_channels
+
+            video_channels(current, t, locks)
             check(t["gradient_verified_handoffs"] == 200, "DP4 gradients")
         else:
             changed = t["decisions_vs_base"]["replanned_of_50"]

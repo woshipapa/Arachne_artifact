@@ -14,6 +14,7 @@ import native
 import arm_order
 from switchbook import video_edges, ENV
 from physics import Physics, Graph, IDLE, PEAK
+from policy import with_exit_proof
 from protocol import (
     digest,
     dump,
@@ -180,7 +181,13 @@ def select(case, model, physics, rungs, warm, base, cs):
     if case["iter"] < 10:
         for pick in (n, joint):
             warm.update(phase_key(task) for task in pick["tasks"])
-    return dict(**case, native=n, joint=joint, fallback=joint is n, feasible=len(pool))
+    return dict(
+        **case,
+        native=with_exit_proof(n),
+        joint=with_exit_proof(joint),
+        fallback=joint is n,
+        feasible=len(pool),
+    )
 
 
 def heldout(data, predict, physics, native_data):
@@ -326,6 +333,7 @@ def main():
                     )
     bundle = dict(
         schema="b300.ara.plan.r108.1",
+        release_policy="per_rank_dependency_v1",
         model=model,
         res=res,
         geometry=MODELS[model],
@@ -345,6 +353,7 @@ def main():
                 "protocol.py",
                 "canonical.py",
                 "policy.py",
+                "exit_guard.py",
             )
         },
         upstream=native.PINS,

@@ -1,6 +1,7 @@
 """Host-only admission and closed-loop feedback. Inputs are already-gathered rows."""
 
 from collections import Counter
+from exit_guard import assess, screen
 import arm_order
 from pathlib import Path
 import json
@@ -49,6 +50,8 @@ def verify(path):
     model = b["model"]
     require(
         b["schema"] == "b300.ara.plan.r108.1"
+        and b["release_policy"] == "per_rank_dependency_v1"
+        and "exit_guard.py" in b["planner_sources"]
         and b["reference"] == PINS
         and b["modes"] == TAGS
         and b["arms"] == list(ARMS)
@@ -183,6 +186,7 @@ def verify(path):
                     ms = safe_cost(boost, ms, g["reserve"][j], switch, reset)
                 ends.append(max((ends[p] for p in g["parents"][j]), default=0) + ms)
             model_graph = rebuild(g)
+            verify_exits(g, model_graph)
             require(
                 all(
                     math.isclose(q[k], v, rel_tol=1e-12)
@@ -312,6 +316,51 @@ def forecast(g, i, current, candidate, peers, slack):
     )
 
 
+def with_exit_proof(g):
+    """Apply the delivery constraint after selecting both Boost placements."""
+    model = rebuild(g)
+    targets, proof = screen(model, g["clocks"])
+    return dict(
+        g,
+        release_guard=proof,
+        clocks=targets,
+        score=model.score(targets),
+        guarded_ms=model.score(targets, True)["T_ms"],
+        retained_runs=runs(g["tasks"], targets),
+    )
+
+
+def verify_exits(g, model):
+    before = g["release_guard"][0]["targets"]
+    require(
+        len(before) == len(g["tasks"])
+        and all(
+            not f or (g["eligible"][i] and f in g["allowed_rungs"][i])
+            for i, f in enumerate(before)
+        ),
+        "invalid input to dependency check",
+    )
+    caps, history = screen(model, before)
+    require(
+        caps == g["clocks"]
+        and history == g["release_guard"]
+        and not assess(model, caps)[0],
+        "release evidence mismatch",
+    )
+
+
+def protect_live(g, offers):
+    """A veto can split a retained span. Recheck the remaining physical caps."""
+    targets = [p["target_mhz"] for p in offers]
+    if not any(targets):
+        return
+    caps, _ = screen(rebuild(g), targets)
+    for p, f in zip(offers, caps, strict=True):
+        if f != p["target_mhz"]:
+            require(not f, "release check increased cap")
+            p.update(target_mhz=0, admitted=False, release_guard_veto=True)
+
+
 class Controller:
     """R108 state on CPU. Never carry a decision across unrelated phase shapes."""
 
@@ -368,6 +417,8 @@ class Controller:
                     ):
                         p.update(target_mhz=proposed, step_blocked=False)
                         durations[j] += state["budget"]
+        if "release_guard" in g:
+            protect_live(g, rows)
         return rows
 
     @staticmethod
@@ -396,6 +447,7 @@ class Controller:
             )
             < obj.table[i][0][1]
             and obj.score(clocks, True)["T_ms"] <= g["boost"]["T_ms"]
+            and ("release_guard" not in g or not assess(obj, clocks)[0])
             and obj.score(clocks)["E_j"] < current["E_j"]
         )
 
