@@ -121,6 +121,28 @@ def original(path, plan):
     assert filehash(cap) == source["parent"]
     assert read(cap) == {k: v for k, v in plan.items() if k != "chronology"}
     validate(plan)
+    if "flex_timing" in source:
+        from causal58 import REGISTRATION, enabled
+
+        assert enabled(plan)
+        spec = source["flex_timing"]
+        assert spec["registration"] == committed(
+            root() / "results/h200-clockstrider/d58" / REGISTRATION
+        )
+        parent = root() / spec["plan"]
+        assert parent.name == "ordered.json"
+        assert (
+            parent.resolve().parent.parent
+            == (root() / "results/h200-clockstrider/d58/orders").resolve()
+        )
+        check_list(parent.parent)
+        assert spec["sha256"] == committed(parent)
+        old = read(parent)
+        assert old["chronology"] == {
+            k: v for k, v in source.items() if k != "flex_timing"
+        }
+        assert set(old) == set(plan)
+        assert all(plan[k] == v for k, v in old.items() if k != "chronology")
     if "video_init" in source or "video_init_ref" in source:
         from video_init58 import binding
         from clock_segments import latest
@@ -233,8 +255,29 @@ def diagnostic(parent, dest):
     seal(dest)
 
 
+def timing(parent, dest):
+    from causal58 import VERSION, REGISTRATION
+    from clock_segments import flex_latest
+
+    doc = read(parent)
+    assert flex_latest(doc) and "flex_timing" not in doc["chronology"]
+    assert original(parent, doc) != parent
+    doc["chronology"]["flex_timing"] = dict(
+        version=VERSION,
+        plan=str(parent.resolve().relative_to(root())),
+        sha256=committed(parent),
+        registration=committed(root() / "results/h200-clockstrider/d58" / REGISTRATION),
+    )
+    original(parent, doc)
+    dest.mkdir(parents=True)
+    write(dest / "ordered.json", doc)
+    seal(dest)
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "--video-init":
+    if sys.argv[1] == "--causal":
+        timing(*map(Path, sys.argv[2:]))
+    elif sys.argv[1] == "--video-init":
         diagnostic(*map(Path, sys.argv[2:]))
     else:
         register(*map(Path, sys.argv[1:]))

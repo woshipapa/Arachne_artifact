@@ -427,11 +427,15 @@ def run_cell(plan, rank, engine, board, clock, gather, log, audit):
 
         assert plan["kind"] == "flex" and canonical and not allrows
         prime_shapes(plan, engine, rank, clock, board, gather)
-    controller = (
-        controller108.Controller(plan)
-        if video108
-        else Feedback(plan["world"], plan["provenance"]["idle_w"], canonical)
-    )
+    if video108:
+        controller = controller108.Controller(plan)
+    elif "flex_timing" in plan.get("chronology", {}):
+        from causal58 import enabled, CausalFeedback
+
+        assert enabled(plan)
+        controller = CausalFeedback(plan["world"], plan["provenance"]["idle_w"])
+    else:
+        controller = Feedback(plan["world"], plan["provenance"]["idle_w"], canonical)
     for index, arm in order(plan):
         iteration(arm, records[index], index, controller if arm == "L2-full" else None)
         if counterbalanced and not video108 and len(allrows) % 5 == 0:
@@ -448,6 +452,8 @@ def run_cell(plan, rank, engine, board, clock, gather, log, audit):
                 current["cw_wait_ms"],
                 static,
             )
+    if "flex_timing" in plan.get("chronology", {}):
+        assert controller.last == 59 and controller.pending is None
     assert len(allrows) == 250
     return allrows
 

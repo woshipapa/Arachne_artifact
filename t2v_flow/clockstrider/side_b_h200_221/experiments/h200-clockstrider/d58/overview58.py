@@ -33,6 +33,11 @@ def release_family(r, plan):
                 v["superseded_resets"] == 0 and v["resets"] == v["clock_writes"]
                 for v in r["arms"].values()
             )
+            if "flex_timing" in order:
+                from causal58 import VERSION, enabled as timing_enabled
+
+                assert timing_enabled(plan) and order["flex_timing"] == r["flex_timing"]
+                return VERSION
             return FLEX
         return "R72"
     return "flex-original"

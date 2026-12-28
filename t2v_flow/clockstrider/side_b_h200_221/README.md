@@ -1,6 +1,6 @@
 # ClockStrider H200 execution review for Arachne_artifact
 
-Pinned parent `187e85458b9758e0fefc1530821fc718b3227dff`. The branch adds this directory to the parent. All other upstream files are unchanged.
+Pinned upstream base `187e85458b9758e0fefc1530821fc718b3227dff`. The branch adds this directory to the base. All other upstream files are unchanged.
 
 ## Execution and review
 
@@ -12,6 +12,10 @@ Start at `experiments/h200-clockstrider/d58/run.py`. It dispatches the underlyin
 * `policy58.py` selects initial targets, including a distinct control at the original placement. Base and L1 stay at Boost. Both the open and feedback paths belong to L2.
 * `replay58.py`, `io58.py`, `latest58.py` and `clock_segments.py` implement the actual five-arm application window and the asynchronous writer. On each card the readings are e0, t0, work and final barrier, t1, e1. Total time uses the longest local integer interval. Total energy includes every board's counter difference. The calibration recipe in `pilot.py` measures operator service separately, with clock selection outside its window.
 * `d49.py`, `cuts58.py`, `boundary58.py` and `settle58.py` preserve rank-local integer accounting, readbacks and command boundaries. `report58.py` and `gate110.py` keep evidence and performance checks separate.
+
+## Independent FlexSP feedback comparison
+
+The optional `R72-feedback-v2` registration enables `causal58.py` in the shared runner. This affects only FlexSP L2-full. The controller derives a duration ratio from completed full-arm task windows and the realized target. It applies a span-2 exponential average to future timing predictions for the same decoder, parallel width, static target and device. Targets start at the original static solution. A one-step move must pass slack, critical path, switch, training residual and total board energy checks. A complete input under all five arms is required before updating history. Initialization and warmups never update this state. The original feedback path and the video controller remain independently selectable. Runtime write, readback and rollback evidence is required to interpret either path.
 
 ## Code identity and scope
 

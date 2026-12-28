@@ -163,6 +163,11 @@ def audit(rawdir):
     if video108:
         eligibility["runtime_menu"] = controller108.validate(plan)
         fb = controller108.Controller(plan)
+    elif "flex_timing" in plan.get("chronology", {}):
+        from causal58 import enabled, CausalFeedback
+
+        assert enabled(plan)
+        fb = CausalFeedback(world, plan["provenance"]["idle_w"])
     else:
         fb = Feedback(world, plan["provenance"]["idle_w"], canonical)
     with ExitStack() as stack:
@@ -338,6 +343,9 @@ def audit(rawdir):
         from site58 import matched
 
         more["paired_devices"] = matched(rawdir, plan)
+        if "flex_timing" in plan["chronology"]:
+            assert fb.last == 59 and fb.pending is None
+            more["flex_timing"] = plan["chronology"]["flex_timing"]
         if "video_init" in plan["chronology"]:
             from video_init58 import audit as video_init_audit
 
@@ -451,6 +459,13 @@ def render(data, dest):
                 f"|{arm}|{v['T_iter_ms'] / 1000:.3f}|{v['E_iter_j'] / 1000:.3f}|{v['P_avg_w']:.2f}|{v['B_gpu_s']:.3f}|{delta}|{v['changed']}/50|{v['FLOP_r']:.4f}|{v['actual_locks']}/{v['clock_writes']}/{v['observed_phases']}|{fb}|{v['cw_wait_ms']:.3f}|{v['c4_frac']:.3%}|{moves}|{v['peak_gib']:.2f}|"
             )
         line("")
+        if "flex_timing" in data:
+            line(
+                "单列的已完成窗口余量对照。除 L2-full 反馈以外的四臂与原版使用相同输入、价格、放置、目标和顺序。未改动原版结果。原顺序包摘要为 "
+                + data["flex_timing"]["sha256"]
+                + "。"
+            )
+            line("")
         if "video_init" in data:
             q = data["video_init"]
             line(
