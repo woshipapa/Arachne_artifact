@@ -95,3 +95,85 @@ def read_profile(path, mode):
         switch_ms=table,
         peers=doc["peers"],
     )
+
+
+def video_edges(path, ticks):
+    return cycle_edges(path, ticks, "video")
+
+
+def cycle_edges(path, ticks, mode):
+    """Keep the readback profile intact. Device cycles price the two edges."""
+    ctrl = read_profile(path, mode)
+    coarse = json.loads(Path(path).read_bytes())
+    ticks = Path(ticks)
+    doc = json.loads(ticks.read_bytes())
+    check(
+        doc["schema"] == "b300.phase-ticks.1"
+        and doc["profile_sha256"] == ctrl["profile_sha256"]
+        and doc["run"] == ctrl["run"]
+        and doc["sha"] == ctrl["code_sha"]
+        and doc["meter_sha256"] == coarse["meter_sha256"],
+        "unbound device evidence",
+    )
+    prices = {}
+    for measurement, original in zip(doc["records"], coarse["records"], strict=True):
+        check(
+            all(
+                measurement[k] == original[k]
+                for k in (
+                    "order",
+                    "mode",
+                    "load",
+                    "width",
+                    "direction",
+                    "mhz",
+                    "rpc_ms",
+                    "effective_ms",
+                    "submit_ns",
+                )
+            )
+            and [q["rank"] for q in measurement["gpus"]] == original["ranks"],
+            "unaligned trace",
+        )
+        if measurement["mode"] != mode or measurement["load"] != "stream":
+            continue
+        good = original["effective_ms"] is not None and all(
+            q["ok"] for q in measurement["gpus"]
+        )
+        x = (
+            max([original["rpc_ms"]] + [q["onset_ms"] for q in measurement["gpus"]])
+            if good
+            else None
+        )
+        check(
+            measurement["elapsed_ms"] == x
+            and (x is None or (x > 0 and math.isfinite(x))),
+            "charge mismatch",
+        )
+        prices.setdefault(
+            (str(measurement["width"]), measurement["direction"]), []
+        ).append(x)
+    locks, resets = {}, {}
+    floors = dict(lock=15, reset=15)
+    for width in map(str, WIDTHS[mode]):
+        record = doc["profile"][mode][width]
+        for d, target in [("lock", locks), ("reset", resets)]:
+            values = prices[width, d]
+            check(len(values) == 8, "missing edge observations")
+            if None not in values:
+                floors[d] = max(floors[d], math.ceil(median(values)))
+            charge = floors[d] if None not in values else None
+            check(record[d]["charge_ms"] == charge, "unconfirmed charge")
+            target[width] = charge
+        enabled = locks[width] is not None and resets[width] is not None
+        check(enabled == record["enabled"], "invalid width")
+        if not enabled:
+            locks[width] = resets[width] = None
+    ctrl.update(
+        rule="phase-ticks.1. STREAM, max(upper onset, RPC). Separate monotone ceil medians. 15 ms minimum per edge.",
+        readback_ms=ctrl["switch_ms"],
+        switch_ms=locks,
+        reset_ms=resets,
+        cycle_sha256=hashlib.sha256(ticks.read_bytes()).hexdigest(),
+    )
+    return ctrl

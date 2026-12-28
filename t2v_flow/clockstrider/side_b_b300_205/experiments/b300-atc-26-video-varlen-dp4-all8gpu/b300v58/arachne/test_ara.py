@@ -202,7 +202,10 @@ class Checks(unittest.TestCase):
             self.assertEqual(q["reason"], why)
             self.assertEqual(q["action"], "rollbacks_or_vetoes")
             self.assertEqual(q["next_mhz"], 0)
-            self.assertEqual(obs(12)["next_mhz"], 0)
+            follow = obs(12)
+            self.assertEqual(follow["next_mhz"], 0)
+            self.assertEqual(follow["action"], "rollbacks_or_vetoes")
+            self.assertFalse(follow["rollback"])
             g["tasks"][0]["name"] = "1_33_64_64_r0_DIT"
             c.warm[phase_key(g["tasks"][0])] = 260.0
             self.assertEqual(

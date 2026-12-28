@@ -9,8 +9,10 @@ import math
 from pathlib import Path
 from statistics import mean, median, pstdev
 
+from physics import runs
 from policy import Controller, graph, verify
 from protocol import ARMS, WORLD, digest, dump, require
+from priming import validate as validate_priming
 from replay import summarize, arms_for, trial_order, PAIR_SCOPE, pair_order
 
 
@@ -55,6 +57,7 @@ def audit(path, folder, *, boost_pair=False, reverse_pair=False):
         (folder / ("pair.json" if boost_pair else "result.json")).read_text()
     )
     require(set(result["totals"]) == set(arms), "wrong arm set")
+    primed = validate_priming(b, result["priming"])
     if boost_pair:
         require(
             result["scope"] == PAIR_SCOPE
@@ -95,13 +98,27 @@ def audit(path, folder, *, boost_pair=False, reverse_pair=False):
             rec, beat = next(raw), next(beats)
             ranks = rec.pop("ranks")
             require(
+                min(r["start_ns"] for r in ranks)
+                > max(v["t1"] for v in result["priming"]),
+                "priming overlap",
+            )
+            require(
                 rec == beat and beat["iter"] == p["iter"] and beat["arm"] == arm,
                 "order",
             )
             require([r["rank"] for r in ranks] == list(range(WORLD)), "missing GPU")
             offers = ctrl.offer(p, arm)
             g = graph(p, arm)
+            spans = runs(g["tasks"], [a["target_mhz"] for a in offers])
             for r in ranks:
+                require(
+                    r["start_ns"]
+                    <= r["barrier_end_ns"]
+                    <= r["energy_begin_ns"]
+                    <= r["meter_end_ns"],
+                    "post-release envelope",
+                )
+                at = {z["index"]: z for z in r["phases"]}
                 t = r["transport"]
                 boost_readback.verify(
                     r["boost"], r["meter_end_ns"], r["confirmation_ns"]
@@ -141,13 +158,35 @@ def audit(path, folder, *, boost_pair=False, reverse_pair=False):
                         and math.isclose(q["end_ms"] - q["start_ms"], q["active_ms"]),
                         "phase drift",
                     )
-                    expected_ack = [q["target_mhz"], 0] if q["target_mhz"] else []
+                    owner, stop = spans[i]
+                    if i != owner:
+                        head = at[owner]
+                        entry, release = head["transitions"]
+                        require(
+                            q["target_mhz"] == head["target_mhz"] > 0
+                            and q["retained_from"] == owner
+                            and q["retained_entry_ns"]
+                            == entry["end_ns"]
+                            <= q["active_start_ns"]
+                            and q["active_end_ns"] <= release["begin_ns"]
+                            and not q["transitions"]
+                            and not q["late_lock"],
+                            "invalid retention",
+                        )
+                    else:
+                        require(
+                            "retained_from" not in q and "retained_entry_ns" not in q,
+                            "false retention",
+                        )
+                    expected_ack = (
+                        [q["target_mhz"], 0] if q["target_mhz"] and i == owner else []
+                    )
                     require(
                         [a["targets"][r["rank"]] for a in q["transitions"]]
                         == expected_ack,
                         "clock ack",
                     )
-                    if q["target_mhz"]:
+                    if q["target_mhz"] and i == owner:
                         entry, exit = q["transitions"]
                         require(
                             q["submit_ns"]
@@ -155,7 +194,9 @@ def audit(path, folder, *, boost_pair=False, reverse_pair=False):
                             <= entry["end_ns"]
                             <= exit["begin_ns"]
                             <= exit["end_ns"]
-                            <= q["reset_return_ns"],
+                            <= q["reset_return_ns"]
+                            <= r["energy_begin_ns"]
+                            and at[stop]["active_end_ns"] <= exit["begin_ns"],
                             "out-of-order callback",
                         )
                         require(
@@ -164,7 +205,7 @@ def audit(path, folder, *, boost_pair=False, reverse_pair=False):
                         )
                         diag[arm]["delivery_ms"].append(q["delivery_ms"])
                         diag[arm]["enter_wait_ms"].append(q["cw_wait_ms"])
-                        diag[arm]["reset_wait_ms"].append(q["reset_ms"])
+                        diag[arm]["reset_wait_ms"].append(at[stop]["reset_ms"])
                     if p["iter"] >= 10:
                         delivered[arm][q["target_mhz"]].append(q["sm_mhz_end"])
                         if "source" in q:
@@ -190,7 +231,15 @@ def audit(path, folder, *, boost_pair=False, reverse_pair=False):
             )
             if p["iter"] >= 10:
                 metrics[arm].append(rec)
-                for k in ("T_ms", "E_j", "B_gpu_s", "cw_wait_ms", "psm_count"):
+                for k in (
+                    "T_ms",
+                    "E_j",
+                    "B_gpu_s",
+                    "cw_wait_ms",
+                    "psm_count",
+                    "reset_spill_ms",
+                    "retained_rank_phases",
+                ):
                     diag[arm][k].append(rec[k])
     require(
         next(raw, None) is None and next(beats, None) is None,
@@ -211,6 +260,8 @@ def audit(path, folder, *, boost_pair=False, reverse_pair=False):
                 "lock_writes",
                 "clock_writes",
                 "late_locks",
+                "reset_spill_ms",
+                "retained_rank_phases",
                 "observed_short",
                 "outside_target",
                 "gated_gangs",
@@ -274,6 +325,7 @@ def audit(path, folder, *, boost_pair=False, reverse_pair=False):
         model=b["model"],
         res=b["res"],
         plan_sha256=b["plan_sha256"],
+        priming=primed,
         gates=gates,
         totals=totals,
         replanned_of_50=changed,

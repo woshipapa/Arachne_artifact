@@ -184,7 +184,7 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
     path = raw / "replay" if is_video else raw
     sys.path.insert(0, str(B / ("arachne" if is_video else "flex")))
     sys.path.insert(0, str(B))
-    from switchbook import ENV, read_profile
+    from switchbook import ENV, read_profile, video_edges
 
     sealed = load(plan)
     controller = sealed["clock"]["controller"] if is_video else sealed["transition"]
@@ -192,8 +192,19 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
     check(
         block["video_nccl"] == ENV
         and block["switch_sha256"] == controller["profile_sha256"]
-        and block["switch_ms_each_way"] == controller["switch_ms"]
-        and controller == read_profile(source, "video" if is_video else "flex"),
+        and (
+            (
+                block["entry_ms"] == controller["switch_ms"]
+                and block["release_ms"] == controller["reset_ms"]
+                and block["cycle_sha256"] == controller["cycle_sha256"]
+                and controller == video_edges(source, source.with_name("ticks.json"))
+            )
+            if is_video
+            else (
+                block["switch_ms_each_way"] == controller["switch_ms"]
+                and controller == read_profile(source, "flex")
+            )
+        ),
         "uncosted or different controller",
     )
     if is_video:
@@ -230,7 +241,13 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         check(all(x["FLOP_r"] == 1.0 for x in data), "attention work")
         jobs = [j for j in data if j["iter"] >= 10]
         windows = [
-            ara_window(j, r["rank"], q)
+            ara_window(
+                j,
+                r["rank"],
+                dict(q, transitions=[dict(end_ns=q["retained_entry_ns"])])
+                if "retained_from" in q
+                else q,
+            )
             for j in jobs
             for r in j["ranks"]
             for q in r["phases"]
@@ -470,6 +487,8 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
                 padded_attention_flops=t["padded_attention_flops"],
                 logical_attention_flops=t["attn_flops"],
                 gated_gangs=t["gated_gangs"],
+                retained_rank_phases=t["retained_rank_phases"],
+                reset_spill_ms=t["reset_spill_ms"],
             )
         else:
             roll[a].update(
@@ -571,6 +590,9 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         q["boost_confirmed_after"] == 400 for q in roll.values()
     )
     if is_video:
+        tests["reset_inside_all_meters"] = all(
+            r["reset_spill_ms"] == 0 for r in roll.values()
+        )
         tests["active_duration_and_sm"] = all(
             q["observed_short"] == 0 and q["outside_target"] == 0 for q in roll.values()
         )
@@ -585,6 +607,16 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         D36_scope="Disjoint elapsed GPU seconds. Exposed host waits quantify direct DVFS blocking only. Transfer includes exposed GET and VAE gather. PG construction is outside the trial. A2A and gradient SUM use their realized intervals. No causal attribution of overlapped work.",
         legacy_full_not_slower_than_l1=None if boost_pair else full["T_s"] <= l1["T_s"],
         preregistered_switch_profile=controller["profile_sha256"],
+        **(
+            dict(
+                controller_edge_sha256=controller["cycle_sha256"],
+                priming=detail["priming"],
+                entry_ms=controller["switch_ms"],
+                release_ms=controller["reset_ms"],
+            )
+            if is_video
+            else {}
+        ),
         anchor_and_replay_errors_separate=True,
         release_scope="Arachne includes phase resets in T and E. FlexSP releases the final vector after T and E. In both systems the secondary window ends after two consecutive default Boost readbacks on the local device, before gathering the confirmation records.",
         measurement_scope="Independent Boost diagnostic. 10 warmups excluded, 50 measurements each of Native and L1 only. Three L2 arms unmeasured. Never pooled."

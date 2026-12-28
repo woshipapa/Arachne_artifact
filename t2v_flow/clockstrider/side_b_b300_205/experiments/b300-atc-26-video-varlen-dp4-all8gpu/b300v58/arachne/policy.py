@@ -6,7 +6,16 @@ from pathlib import Path
 import json
 import math
 
-from physics import edges, SWITCH_FLOOR, TDP, safe_cost, Graph, IDLE
+from physics import (
+    edges,
+    SWITCH_FLOOR,
+    TDP,
+    safe_cost,
+    Graph,
+    IDLE,
+    transition_energy,
+    runs,
+)
 from protocol import (
     ARMS,
     WORLD,
@@ -75,6 +84,15 @@ def verify(path):
         and b["clock"]["idle_w"] == IDLE,
         "controller calibration missing",
     )
+    from switchbook import video_edges
+
+    switch_code = Path(__file__).parent.parent / "switchbook.py"
+    profiles = switch_code.parent / "profiles" / ("p" + str(int(ctrl["run"])))
+    require(
+        b["switch_code_sha256"] == digest(switch_code)
+        and ctrl == video_edges(profiles / "switch.json", profiles / "ticks.json"),
+        "unbound transition measurements",
+    )
     for rel, pin in b["planner_sources"].items():
         require(digest(Path(__file__).with_name(rel)) == pin, "plan code drift")
     warm, counts = set(), Counter()
@@ -121,9 +139,18 @@ def verify(path):
                 ms, joules = g["prices"][j][str(target)]
                 boost, base_j = g["prices"][j]["0"]
                 switch = ctrl["switch_ms"][str(sp)]
+                reset = ctrl["reset_ms"][str(sp)]
                 require(
                     g["switch_ms"][j] == switch
-                    and (switch is None or switch >= SWITCH_FLOOR),
+                    and g["reset_ms"][j] == reset
+                    and (
+                        (switch is None and reset is None)
+                        or (
+                            switch is not None
+                            and reset is not None
+                            and min(switch, reset) >= SWITCH_FLOOR
+                        )
+                    ),
                     "wrong transition cost",
                 )
                 require(
@@ -144,11 +171,30 @@ def verify(path):
                         and target in g["allowed_rungs"][j]
                         and target < g["boost_sm_mhz"][j]
                         and g["eligible"][j]
-                        and joules + sp * 2 * switch * TDP / 1000 < base_j,
+                        and joules
+                        + math.fsum(
+                            transition_energy(
+                                (boost, base_j), (ms, joules), sp, switch, reset
+                            )
+                        )
+                        < base_j,
                         "unsafe action",
                     )
-                    ms = safe_cost(boost, ms, g["reserve"][j], switch)
+                    ms = safe_cost(boost, ms, g["reserve"][j], switch, reset)
                 ends.append(max((ends[p] for p in g["parents"][j]), default=0) + ms)
+            model_graph = rebuild(g)
+            require(
+                all(
+                    math.isclose(q[k], v, rel_tol=1e-12)
+                    for q, z in [(g["boost"], [0] * 8), (g["score"], g["clocks"])]
+                    for k, v in model_graph.score(z).items()
+                ),
+                "inconsistent power or time model",
+            )
+            require(
+                [list(p) for p in runs(tasks, g["clocks"])] == g["retained_runs"],
+                "wrong retained spans",
+            )
             require(
                 len(seen) == 8
                 and max(ends) <= g["boost"]["T_ms"]
@@ -218,6 +264,7 @@ def rebuild(g):
     model.tasks, model.parents, model.reserve = g["tasks"], g["parents"], g["reserve"]
     model.table = [{int(k): v for k, v in row.items()} for row in g["prices"]]
     model.switch = g["switch_ms"]
+    model.reset = g.get("reset_ms", model.switch)
     return model
 
 
@@ -229,7 +276,8 @@ def forecast(g, i, current, candidate, peers, slack):
     stretch = max(0.0, active * (ratio - 1))
     reserve = max(0.02, g["reserve"][i]) * active * (1 + ratio)
     switch = g["switch_ms"][i]
-    budget = 2 * switch + stretch + reserve
+    reset = g.get("reset_ms", g["switch_ms"])[i]
+    budget = switch + reset + stretch + reserve
     extension = max(0.0, budget - slack)
     # Workload-specific steady/first prices supply the active energy ratio.
     # Use the observed mean watts of each participating board for the scale.
@@ -237,7 +285,20 @@ def forecast(g, i, current, candidate, peers, slack):
         min(TDP, 1000 * r["energy_j"] / r["time_ms"]) * p["active_ms"] / 1000
         for r, p in peers
     )
-    switch_j = 2 * switch * TDP * len(peers) / 1000
+    # An alternative cap is planned for a future occurrence. Charge only
+    # incremental transition energy vs the existing static cap, never a
+    # second copy of already-priced active work or credit for a saved edge.
+    switch_j = max(
+        0.0,
+        math.fsum(transition_energy(prices["0"], b, len(peers), switch, reset))
+        - math.fsum(transition_energy(prices["0"], a, len(peers), switch, reset)),
+    )
+    # A lower clock cannot save the power of an already waiting board.
+    # In particular an observed average below the idle estimate gives no
+    # positive energy budget for a step, even when the ratio looks good.
+    idle_floor = IDLE * math.fsum(p["active_ms"] for _, p in peers) / 1000
+    available = max(0.0, active_j - idle_floor)
+    change = max(-available, active_j * (b[1] / a[1] - 1))
     idle_j = WORLD * IDLE * extension / 1000
     return dict(
         predicted_stretch_ms=stretch,
@@ -246,7 +307,8 @@ def forecast(g, i, current, candidate, peers, slack):
         wall_stretch_ms=extension,
         transition_j=switch_j,
         waiting_board_j=idle_j,
-        net_j=active_j * (b[1] / a[1] - 1) + switch_j + idle_j,
+        available_j=available,
+        net_j=change + switch_j + idle_j,
     )
 
 
@@ -322,7 +384,16 @@ class Controller:
             0 < freq < g["boost_sm_mhz"][i]
             and switch is not None
             and min(ms, obj.table[i][0][0]) >= 10 * switch
-            and j + len(obj.tasks[i]["gpus"]) * 2 * switch * TDP / 1000
+            and j
+            + math.fsum(
+                transition_energy(
+                    obj.table[i][0],
+                    (ms, j),
+                    len(obj.tasks[i]["gpus"]),
+                    switch,
+                    obj.reset[i],
+                )
+            )
             < obj.table[i][0][1]
             and obj.score(clocks, True)["T_ms"] <= g["boost"]["T_ms"]
             and obj.score(clocks)["E_j"] < current["E_j"]
@@ -359,7 +430,13 @@ class Controller:
                         "droop",
                     ),
                     (critical, "critical"),
-                    (slack < max(2 * switch, 0.02 * wall), "low_slack"),
+                    (
+                        slack
+                        < max(
+                            switch + g.get("reset_ms", g["switch_ms"])[i], 0.02 * wall
+                        ),
+                        "low_slack",
+                    ),
                     (over, "overshoot"),
                     (min(p["active_ms"] for p in rows) < 10 * switch, "short"),
                     (key[:-1] in self.veto, "vetoed"),
@@ -383,9 +460,13 @@ class Controller:
         if reason:
             st.update(streak=0, step=0, target=0)
             info["reason"] = reason
+            # An already-vetoed rank is still an evaluated veto, never
+            # evidence for a static hold or a new physical rollback.
+            info.update(
+                rollback=bool(current), next_mhz=0, action="rollbacks_or_vetoes"
+            )
             if current:
                 self.veto.add(key[:-1])
-                info.update(rollback=True, next_mhz=0, action="rollbacks_or_vetoes")
         else:
             candidates = [f for f in g["allowed_rungs"][i] if f < current]
             # Do not skip a rung that was vetoed by the physical fit.

@@ -10,7 +10,9 @@ import math
 from pathlib import Path
 import time
 
+from physics import runs
 from device import Blocks, groups_for, init
+from priming import prime
 from policy import Controller, graph, schedule, verify, attn_work
 from protocol import REFERENCE, WORLD, ARMS, dump, require, digest
 from transport import Fences, broker_class, join_shm_tracker
@@ -26,6 +28,8 @@ def run_rank(env, blocks, clock, writer, runtime, plan, g, offers, arm=None):
     local = [j for j, t in enumerate(tasks) if rank in t["gpus"]]
     by_name = {t["name"]: t for t in tasks}
     phases = []
+    spans = runs(tasks, [q["target_mhz"] for q in offers])
+    owners = {}
     torch.cuda.reset_peak_memory_stats()
     torch.cuda.synchronize()
     dist.barrier()
@@ -45,11 +49,11 @@ def run_rank(env, blocks, clock, writer, runtime, plan, g, offers, arm=None):
     def drain_reset():
         nonlocal reset
         if reset is None:
-            return
-        previous, job = reset
+            return 0.0
+        previous, last, job = reset
         before = time.monotonic_ns()
         receipt = job.result(timeout=35)
-        previous["reset_ms"] = elapsed(before)
+        last["reset_ms"] = elapsed(before)
         require(
             receipt["targets"][rank] == 0
             and receipt["clock_writes"] == previous.get("vote_width", 1),
@@ -58,6 +62,7 @@ def run_rank(env, blocks, clock, writer, runtime, plan, g, offers, arm=None):
         previous["transitions"].append(receipt)
         previous["reset_return_ns"] = time.monotonic_ns()
         reset = None
+        return last["reset_ms"]
 
     for n, i in enumerate(local):
         task = tasks[i]
@@ -95,7 +100,20 @@ def run_rank(env, blocks, clock, writer, runtime, plan, g, offers, arm=None):
         drain_reset()
         transitions = []
         row.update(cw_wait_ms=0.0, reset_ms=0.0, transitions=transitions)
-        if freq:
+        owner, stop = spans[i]
+        if freq and owner != i:
+            head = owners[owner]
+            require(
+                head["target_mhz"] == freq and len(head["transitions"]) == 1,
+                "retained vote mismatch",
+            )
+            row.update(
+                retained_from=owner,
+                retained_entry_ns=head["transitions"][0]["end_ns"],
+                late_lock=False,
+            )
+        if freq and owner == i:
+            owners[i] = row
             row["submit_ns"] = time.monotonic_ns()
             if grouped:
                 row["vote_width"] = len(task["gpus"])
@@ -117,7 +135,7 @@ def run_rank(env, blocks, clock, writer, runtime, plan, g, offers, arm=None):
         row["end_ms"] = elapsed(start)
         row["sm_mhz_end"] = int(nv.nvmlDeviceGetClockInfo(handle, nv.NVML_CLOCK_SM))
         row["active_ms"] = row["end_ms"] - row["start_ms"]
-        if freq:
+        if freq and owner == i:
             # The compute fence already resolved phase completion. Include
             # every late callback and return to Boost in the timed step.
             before = time.monotonic_ns()
@@ -131,7 +149,10 @@ def run_rank(env, blocks, clock, writer, runtime, plan, g, offers, arm=None):
             transitions.append(receipt)
             row["delivery_ms"] = (receipt["end_ns"] - row["submit_ns"]) / 1e6
             row["late_lock"] = receipt["end_ns"] > row["active_end_ns"]
-            reset = (row, request(i, 0))
+        if freq and i == stop:
+            # Only an identical contiguous group can inherit a cap. All
+            # ranks release the original authenticated token together.
+            reset = (owners[owner], row, request(owner, 0))
         row["a2a_ms"] = blocks.comm_ms()
         row["a2a_events"] = blocks.pair_events
         if dit:
@@ -158,10 +179,15 @@ def run_rank(env, blocks, clock, writer, runtime, plan, g, offers, arm=None):
         fence.complete(i)
     fence.drain()
     transport = runtime.end_iteration()
-    drain_reset()
     ready_ms = elapsed(start)
+    # The existing Gloo barrier overlaps a terminal release. Later GPU
+    # tasks never start with a stale cap. Include any exposed wait and
+    # fail the common-aperture test if a peer already closed its meter.
     dist.barrier()
+    barrier_end_ns = time.monotonic_ns()
+    ready_ms += drain_reset()
     wall = elapsed(start)
+    energy_begin_ns = time.monotonic_ns()
     mj1 = int(nv.nvmlDeviceGetTotalEnergyConsumption(handle))
     require(mj1 > mj0 and wall > 0, "invalid energy/time")
     meter_end = time.monotonic_ns()
@@ -176,6 +202,8 @@ def run_rank(env, blocks, clock, writer, runtime, plan, g, offers, arm=None):
         time_ms=wall,
         ready_ms=ready_ms,
         meter_end_ns=meter_end,
+        barrier_end_ns=barrier_end_ns,
+        energy_begin_ns=energy_begin_ns,
         confirmation_ns=confirmed,
         boost=observed,
         confirmed_mJ=mj2,
@@ -252,6 +280,8 @@ def summarize(plan, arm, model, ranks, feedback):
         require(
             not ops and all(not p["requested_mhz"] for p in phases), "Boost changed"
         )
+    release_end = max((v["end_ns"] for v in ops if not v["lock_writes"]), default=0)
+    spill_ns = max(0, release_end - min(r["energy_begin_ns"] for r in ranks))
     active = math.fsum(r["active_ms"] for r in ranks)
     capacity = WORLD * wall
     delta = dict(
@@ -273,6 +303,8 @@ def summarize(plan, arm, model, ranks, feedback):
         lock_writes=sum(q["lock_writes"] for q in ops),
         clock_writes=sum(q["clock_writes"] for q in ops),
         lock_gangs=len({p["index"] for p in phases if p["target_mhz"]}),
+        retained_rank_phases=sum("retained_from" in p for p in phases),
+        reset_spill_ms=spill_ns / 1e6,
         planned_gangs=len({p["index"] for p in phases if p["requested_mhz"]}),
         cw_wait_ms=math.fsum(p["cw_wait_ms"] + p["reset_ms"] for p in phases),
         cw_wait_max_ms=max(max(p["cw_wait_ms"], p["reset_ms"]) for p in phases),
@@ -387,6 +419,7 @@ def run(args, b):
         # carry every group's key to avoid divergent dist.new_group calls.
         groups = {g: groups.get(g) for g in gangs}
         blocks = Blocks(args.reference, torch, dev, groups, model)
+        priming = prime(env, blocks, b)
         transport = dict(
             multi_broker=True,
             parallel_h2d=True,
@@ -460,6 +493,8 @@ def run(args, b):
                                     "cw_wait_ms",
                                     "gradient_verified_handoffs",
                                     "late_locks",
+                                    "reset_spill_ms",
+                                    "retained_rank_phases",
                                     "outside_target",
                                     "observed_short",
                                     "gated_gangs",
@@ -499,6 +534,7 @@ def run(args, b):
         }
         report = dict(
             delta_pct=delta_pct,
+            priming=priming,
             canonical=b["canonical"],
             switch=b["clock"]["controller"],
             arm_order=pair_order(mirror) if pair else b["schedule"],

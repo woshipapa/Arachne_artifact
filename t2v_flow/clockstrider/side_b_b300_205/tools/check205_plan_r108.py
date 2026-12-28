@@ -17,6 +17,8 @@ B = ROOT / "experiments" / EXP / "b300v58"
 
 def explanation(g, warm):
     from protocol import phase_key
+    from physics import transition_energy
+    import math
 
     totals = Counter()
     details = []
@@ -25,6 +27,7 @@ def explanation(g, warm):
         op, _, _, _, _, w = key
         t0, e0 = g["prices"][i]["0"]
         charge = g["switch_ms"][i]
+        release = g["reset_ms"][i]
         ceiling = g["boost_sm_mhz"][i]
         menu = []
         for f, (tc, ec) in g["prices"][i].items():
@@ -37,7 +40,13 @@ def explanation(g, warm):
             else:
                 if min(tc, t0) < 10 * charge:
                     failed.append("duration")
-                if ec + w * 2 * charge * 1.1 >= e0:
+                if (
+                    ec
+                    + math.fsum(
+                        transition_energy((t0, e0), (tc, ec), w, charge, release)
+                    )
+                    >= e0
+                ):
                     failed.append("net_j")
             if op == "VAE" and f < 1650:
                 failed.append("below_training_range")
@@ -60,6 +69,7 @@ def explanation(g, warm):
                 op=op,
                 sp=w,
                 charged_ms=charge,
+                release_ms=release,
                 boost_ms=t0,
                 measured_boost_ceiling=ceiling,
                 guard=g["reserve"][i],
@@ -191,12 +201,17 @@ def report(plan):
     sealed = load(plan)
     v = sealed["schema"] == "b300.ara.plan.r108.1"
     sys.path[:0] = [str(B), str(B / ("arachne" if v else "flex"))]
-    from switchbook import read_profile
+    from switchbook import read_profile, video_edges
 
     ctrl = sealed["clock"]["controller"] if v else sealed["transition"]
     source = B / "profiles" / ("p" + str(int(ctrl["run"]))) / "switch.json"
     check(
-        read_profile(source, "video" if v else "flex") == ctrl,
+        (
+            video_edges(source, source.with_name("ticks.json"))
+            if v
+            else read_profile(source, "flex")
+        )
+        == ctrl,
         "unverified transition table",
     )
     cells = video(plan) if v else text_model(plan)

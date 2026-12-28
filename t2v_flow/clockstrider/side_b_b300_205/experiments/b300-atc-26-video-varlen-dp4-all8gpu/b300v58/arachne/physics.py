@@ -103,10 +103,11 @@ def dit(model, boost):
 
 
 class Physics:
-    def __init__(self, model, train, switch_ms):
+    def __init__(self, model, train, switch_ms, reset_ms=None):
         from canonical import CLOCKS
 
         self.switch_ms = switch_ms
+        self.reset_ms = switch_ms if reset_ms is None else reset_ms
         self.effective = {}
         self.fit_seen = set()
         self.fit, self.audit, self.reserve = {}, {}, {}
@@ -211,9 +212,57 @@ class Physics:
         )
 
 
-def safe_cost(boost, locked, relative, switch):
-    require(switch is not None and switch >= SWITCH_FLOOR, "unverified switching cost")
-    return max(boost, locked) + 2 * switch + relative * (boost + locked)
+def safe_cost(boost, locked, relative, switch, reset=None):
+    if reset is None:
+        reset = switch
+    require(
+        switch is not None and reset is not None and min(switch, reset) >= SWITCH_FLOOR,
+        "unverified switching cost",
+    )
+    return max(boost, locked) + switch + reset + relative * (boost + locked)
+
+
+def transition_energy(boost, locked, sp, lock_ms, reset_ms):
+    """Price the increment over compute and idle already present in the DAG.
+
+    The first 15 ms of each edge are bounded by whole board power. The entry
+    is concurrent with work. Its remaining Boost prefix forfeits the expected
+    board-power reduction. After a phase finishes the device is waiting, and
+    its idle energy through the release is already integrated in 8T - busy.
+    """
+    t0, e0 = boost
+    t1, e1 = locked
+    require(
+        min(t0, t1, e0, e1, sp) > 0 and min(lock_ms, reset_ms) >= SWITCH_FLOOR,
+        "invalid edge",
+    )
+    cap = sp * TDP / 1000
+    premium = max(0, cap - e1 / t1) * min(t1, SWITCH_FLOOR)
+    prefix = max(0, e0 / t0 - e1 / t1) * max(0, min(t0, t1, lock_ms) - SWITCH_FLOOR)
+    release = (TDP - IDLE) * sp * SWITCH_FLOOR / 1000
+    return premium + prefix, release
+
+
+def runs(tasks, targets):
+    """Same ordered group, same nonzero cap, no intervening task on any member."""
+    require(len(tasks) == len(targets), "incomplete frequency vector")
+    first = list(range(len(tasks)))
+    last = first.copy()
+    previous = {}
+    for i, (task, f) in enumerate(zip(tasks, targets, strict=True)):
+        ranks = task["gpus"]
+        j = previous.get(ranks[0])
+        if (
+            f
+            and j is not None
+            and targets[j] == f
+            and tasks[j]["gpus"] == ranks
+            and all(previous.get(r) == j for r in ranks)
+        ):
+            first[i] = first[j]
+            last[first[i]] = i
+        previous.update(dict.fromkeys(ranks, i))
+    return [(a, last[a]) for a in first]
 
 
 def edges(tasks):
@@ -236,7 +285,7 @@ class Graph:
     def __init__(self, tasks, physics, warm, rungs):
         self.tasks, self.parents = tasks, edges(tasks)
         self.table, self.eligible, self.reserve = [], [], []
-        self.switch, self.ceilings, self.allowed_rungs = [], [], []
+        self.switch, self.reset, self.ceilings, self.allowed_rungs = [], [], [], []
         seen = set()
         for t in tasks:
             key, ranks = phase_key(t), set(t["gpus"])
@@ -247,6 +296,8 @@ class Graph:
             row = {f: physics.cost(key + (f,), first) for f in rungs}
             self.table.append(row)
             switch = physics.switch_ms[str(len(ranks))]
+            reset = getattr(physics, "reset_ms", physics.switch_ms)[str(len(ranks))]
+            self.reset.append(reset)
             ceiling = physics.ceiling(key, first)
             self.switch.append(switch)
             self.ceilings.append(ceiling)
@@ -258,8 +309,13 @@ class Graph:
                 for f in rungs
                 if lower <= f < ceiling
                 and switch is not None
+                and reset is not None
                 and min(row[0][0], row[f][0]) >= 10 * switch
-                and row[f][1] + len(ranks) * 2 * switch * TDP / 1000 < row[0][1]
+                and row[f][1]
+                + math.fsum(
+                    transition_energy(row[0], row[f], len(ranks), switch, reset)
+                )
+                < row[0][1]
             ]
             self.allowed_rungs.append(feasible)
             self.eligible.append(key in warm and bool(feasible))
@@ -269,29 +325,52 @@ class Graph:
 
     def score(self, clocks, guard=False):
         ends = []
-        busy, cost = [], []
+        busy, cost, edge_cost = [], [], []
+        spans = runs(self.tasks, clocks)
         for i, f in enumerate(clocks):
             ms, j = self.table[i][f]
             sp = len(self.tasks[i]["gpus"])
+            duration = ms
             if f:
-                ms = safe_cost(
-                    self.table[i][0][0],
-                    ms,
-                    self.reserve[i] if guard else 0.0,
+                start, stop = spans[i]
+                incoming, outgoing = transition_energy(
+                    self.table[i][0],
+                    self.table[i][f],
+                    sp,
                     self.switch[i],
+                    self.reset[i],
                 )
-                j += sp * 2 * self.switch[i] * TDP / 1000
-            ends.append(max((ends[p] for p in self.parents[i]), default=0.0) + ms)
+                edge_cost.extend(
+                    [incoming if start == i else 0, outgoing if stop == i else 0]
+                )
+                # Guard all tasks as if a veto split every retained run. The
+                # nominal entry overlaps work, and the release uses idle time.
+                if guard:
+                    duration = safe_cost(
+                        self.table[i][0][0],
+                        ms,
+                        self.reserve[i],
+                        self.switch[i],
+                        self.reset[i],
+                    )
+                elif i == stop:
+                    duration += self.reset[i]
+            ends.append(max((ends[p] for p in self.parents[i]), default=0.0) + duration)
             busy.append(ms * sp)
             cost.append(j)
-        active, energy = math.fsum(busy), math.fsum(cost)
+        active, energy, increment = (
+            math.fsum(busy),
+            math.fsum(cost),
+            math.fsum(edge_cost),
+        )
         wall = max(ends)
         bubble = max(0.0, WORLD * wall - active) / 1000
         return dict(
             T_ms=wall,
-            E_j=energy + IDLE * bubble,
+            E_j=energy + increment + IDLE * bubble,
             B_gpu_s=bubble,
             active_j=energy,
+            transition_j=increment,
             wait_j=IDLE * bubble,
         )
 
@@ -311,7 +390,8 @@ class Graph:
                     cost = self.score(option)
                     if (
                         cost["E_j"] < best["E_j"]
-                        and cost["active_j"] <= self.base["active_j"]
+                        and cost["active_j"] + cost["transition_j"]
+                        <= self.base["active_j"]
                     ):
                         best, winner = cost, option
             if winner == clocks:
@@ -336,6 +416,8 @@ class Graph:
             prices=self.table,
             eligible=self.eligible,
             switch_ms=self.switch,
+            reset_ms=self.reset,
+            retained_runs=runs(self.tasks, clocks),
             boost_sm_mhz=self.ceilings,
             allowed_rungs=self.allowed_rungs,
             reserve=self.reserve,

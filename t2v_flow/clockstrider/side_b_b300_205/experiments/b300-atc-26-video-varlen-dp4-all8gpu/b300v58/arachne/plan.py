@@ -12,7 +12,7 @@ import time
 
 import native
 import arm_order
-from switchbook import read_profile, ENV
+from switchbook import video_edges, ENV
 from physics import Physics, Graph, IDLE, PEAK
 from protocol import (
     digest,
@@ -243,6 +243,7 @@ def heldout(data, predict, physics, native_data):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--cal", required=True, type=Path, nargs="+")
+    p.add_argument("--cycle-profile", required=True, type=Path)
     p.add_argument("--switch-profile", required=True, type=Path)
     p.add_argument("--upstream", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
@@ -254,14 +255,14 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     rungs = sorted(set(args.rungs))
     require(rungs == list(RUNGS), "incomplete rungs")
-    controller = read_profile(args.switch_profile, "video")
+    controller = video_edges(args.switch_profile, args.cycle_profile)
     model, res, read, drifts = load(args.cal, out)
     cases = native.inputs(model, res)
     native_data, cs_data = read("native"), read("cs")
     require(
         set(native_data) == {k for k in cs_data if not k[-1]}, "Boost budget mismatch"
     )
-    physics = Physics(model, cs_data, controller["switch_ms"])
+    physics = Physics(model, cs_data, controller["switch_ms"], controller["reset_ms"])
     require(physics.fit_seen == set(cs_data), "unconsumed physical anchor")
     scheduler, dit, vae = native.upstream(root)
     topology = native.check_topology(scheduler, controller, model)

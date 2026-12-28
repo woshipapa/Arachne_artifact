@@ -62,6 +62,51 @@ def bound(index, task, w, f, observed, boost, locked, latest, reserve):
     )
 
 
+def video_bound(index, task, w, f, observed, release, boost, locked, latest, reserve):
+    """Entry ceiling conditional on the independently priced release."""
+    t0, e0 = boost
+    t, e = locked
+    if (
+        min(t0, t, e0, e, w) <= 0
+        or reserve < 0
+        or (observed is None) != (release is None)
+    ):
+        raise ValueError("invalid video price")
+    # Reconstruct costs without the planner. In J/ms, 1.1 is per board
+    # peak power and .237 the model's idle board power.
+    fixed = 15 * (max(0, w * 1.1 - e / t) + w * (1.1 - 0.237))
+    remaining = e0 - e - fixed
+    slope = max(0, e0 / t0 - e / t)
+    energy = 0.0 if remaining <= 0 else 15 + remaining / slope if slope else min(t0, t)
+    path = latest - max(t0, t) - reserve
+    bounds = dict(
+        duration=min(t0, t) * 0.1,
+        net_energy=energy,
+        guarded_path=path - (release if release is not None else 15),
+    )
+    upper = min(bounds.values())
+    return dict(
+        index=index,
+        task=task,
+        sp=w,
+        mhz=f,
+        measured_ms=observed,
+        release_ms=release,
+        boost_ms=t0,
+        locked_ms=t,
+        gross_saving_j=e0 - e,
+        path_budget_ms=latest,
+        reserve_ms=reserve,
+        switching_increment_at_floor_j=fixed,
+        boost_prefix_w_per_board=slope * 1000 / w,
+        thresholds=bounds,
+        limiting=min(bounds, key=bounds.get),
+        upper_ms=upper,
+        upper_at_floor_release_ms=min(bounds["duration"], energy, path - 15),
+        headroom_ms=None if observed is None else upper - observed,
+    )
+
+
 def video(doc, check, cell, arm):
     for p, row in zip(doc["plans"][10:], check["cells"][cell]["rows"], strict=True):
         g = p[arm]
@@ -75,12 +120,13 @@ def video(doc, check, cell, arm):
             for mhz, locked in quotes.items():
                 f = int(mhz)
                 if low <= f < task["measured_boost_ceiling"]:
-                    yield bound(
+                    yield video_bound(
                         p["iter"],
                         i,
                         task["sp"],
                         f,
                         task["charged_ms"],
+                        task["release_ms"],
                         quotes["0"],
                         locked,
                         cap[i],
@@ -152,7 +198,9 @@ def stats(rows):
     return dict(
         offers=len(rows),
         observations_for_pricing=len(known),
-        nonnegative_upper_at_floor=sum(r["upper_ms"] >= 15 for r in rows),
+        nonnegative_upper_at_floor=sum(
+            r.get("upper_at_floor_release_ms", r["upper_ms"]) >= 15 for r in rows
+        ),
         nonnegative_upper_at_measured=sum(r["headroom_ms"] >= 0 for r in known),
         limiting=Counter(r["limiting"] for r in rows),
         closest=max(known, key=lambda r: r["headroom_ms"], default=None),
@@ -186,7 +234,9 @@ def analyze(path):
     return dict(
         plan_sha256=digest,
         model=model,
-        interpretation="[C] Optimistic per-end ceilings on individually warm, supported, sub-Boost offers. Negative means infeasible even at zero latency. Equality is not admission. A simultaneous text mask may cost more. The policy, CPU admission and all hardware gates remain unchanged.",
+        interpretation="[C] Single warm task. Upper bound on entry with the independent measured release. Entry overlaps active work. Apply 15 ms whole-board premiums over already integrated active and idle energy. Charge the additional Boost prefix, and reserve both full timing edges and training LOO in the DAG. Missing observations never imply admission."
+        if is_video
+        else "[C] Optimistic per-end ceilings on individually warm, supported, sub-Boost offers. Negative means infeasible even at zero latency. Equality is not admission. A simultaneous text mask may cost more. The policy, CPU admission and all hardware gates remain unchanged.",
         cells=sets,
     )
 
