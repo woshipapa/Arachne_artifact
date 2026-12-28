@@ -153,6 +153,11 @@ def annotations(old, new):
                                 entry_ms=z["switch_ms"],
                                 release_ms=z["reset_ms"],
                                 mask=z["mask_width"],
+                                **(
+                                    {"cap_window": z["cap_window"]}
+                                    if "cap_window" in z
+                                    else {}
+                                ),
                             )
                         )
         check(i == 59, "truncated tape")

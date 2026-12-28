@@ -4,6 +4,7 @@ No CUDA, predictions only. This report has no authority to override a HOLD.
 """
 
 import argparse
+import math
 from collections import Counter
 from hashlib import sha256
 import json
@@ -155,6 +156,96 @@ def video(plan):
     }
 
 
+def verify_windows(doc, model, rows, arms):
+    """Reprice every offered rung without calling the selection algorithm."""
+    u = {(w, f): r for w, f, r in doc["models"][model]["loo_median"]}
+    profile = doc["transition"]
+    evidence = []
+    for row in rows:
+        index = row["case"]["index"]
+        for a, ref in zip(arms[2:4], arms[:2], strict=True):
+            action = row["actions"][a]
+            active = [i for i, g in enumerate(action["groups"]) if g["target_sm_mhz"]]
+            if not active:
+                check("cap_window" not in action, "timer with no target")
+                continue
+            groups = action["groups"]
+            w_total = sum(groups[i]["sp"] for i in active)
+            d = action["cap_window"]
+            s, r = [profile[k][str(w_total)] for k in ("switch_ms", "reset_ms")]
+            hold = max(
+                [s, r]
+                + [profile["readback_ms"][str(w)] for w in action["confirmed_subsets"]]
+            )
+            wall = row["actions"][ref]["forecast"]["T_ms"]
+            peer = wall / (1 + max(u[g["sp"], 0] for g in groups))
+            stop = d["release_ms"]
+            check(
+                s == action["switch_ms"]
+                and r == action["reset_ms"]
+                and w_total == action["mask_width"]
+                and hold == d["settle_ms"]
+                and d["min_residency_ms"] == 10 * s
+                and d["peer_ms"] == peer
+                and 10 * s + hold <= stop
+                and stop + hold <= peer + 1e-8
+                and d["policy"] == doc["release_policy"],
+                "cap residency or recovery allowance",
+            )
+            earned = []
+            for i in active:
+                m = action["guards"][i]
+                w, _, t0, e0 = m["base"]
+                for x in m["menu"]:
+                    _, f, tc, ec = x["quote"]
+                    part = min((t0 - s) / t0, (stop - s) / tc)
+                    extra = 15 * (
+                        max(0, 1.1 * w - e0 / t0)
+                        + 1.1 * w
+                        - min(0.237 * w, e0 / t0, ec / tc)
+                    )
+                    net = part * (e0 - ec) - extra
+                    reduced = min(
+                        1 - s / (t0 / (1 + u[w, 0])), (stop - s) / (tc * (1 + u[w, f]))
+                    )
+                    cautious = reduced * (e0 - ec) - extra
+                    check(
+                        math.isclose(part, x["cap_fraction"], abs_tol=1e-9)
+                        and math.isclose(net, x["net_j"], abs_tol=1e-9)
+                        and math.isclose(reduced, x["cautious_fraction"], abs_tol=1e-9)
+                        and math.isclose(cautious, x["guarded_j"], abs_tol=1e-9)
+                        and math.isclose(
+                            e0 - cautious, x["cautious_cost_j"], abs_tol=1e-9
+                        )
+                        and 0 < cautious <= net + 1e-8
+                        and math.isclose(extra, x["transition_j"], abs_tol=1e-9)
+                        and math.isclose(x["mixed"][2], tc * part + t0 * (1 - part))
+                        and math.isclose(x["mixed"][3], ec * part + e0 * (1 - part))
+                        and min(t0, tc) >= 10 * s
+                        and 0 < part < 1
+                        and net > 0
+                        and max(t0, tc) + s + r + u[w, 0] * t0 + u[w, f] * tc < wall,
+                        "unfunded cap",
+                    )
+                    if f == groups[i]["target_sm_mhz"]:
+                        earned.append(net)
+            check(len(earned) == len(active), "missing selected quote")
+            evidence.append(
+                dict(
+                    index=index,
+                    arm=a,
+                    changed=w_total,
+                    release_ms=stop,
+                    measured=index >= 10,
+                    price_floor_ms=10 * s + hold,
+                    peer_ms=peer,
+                    readback_ms=hold,
+                    net_j=math.fsum(earned),
+                )
+            )
+    return evidence
+
+
 def text_model(plan):
     from replay import admit
     from layout import DATASETS, ARMS
@@ -165,12 +256,21 @@ def text_model(plan):
     result = {}
     for ds in DATASETS:
         rows, counts, _ = admit(plan, pin, model, ds)
+        windows = (
+            verify_windows(doc, model, rows, ARMS) if doc.get("release_policy") else []
+        )
         stat = {a: Counter() for a in (ARMS[2], ARMS[3])}
         for q in rows[10:]:
             for a in stat:
                 stat[a].update(q["decisions"][a].get("by_group_width_and_rung", {}))
         b, l1, o, j, c = [counts[a] for a in ARMS]
         check(not any(x["lock_rank_iters"] for x in (b, l1)), "Base contamination")
+        if doc.get("release_policy"):
+            check(
+                sum(d["changed"] for d in windows if d["measured"])
+                == o["lock_rank_iters"] + j["lock_rank_iters"],
+                "window count drift",
+            )
         result[ds] = dict(
             D31=d31(
                 False,
@@ -193,6 +293,7 @@ def text_model(plan):
                 dict(index=q["case"]["index"], paired=q["decisions"]) for q in rows[10:]
             ],
             heldout=doc["models"][model]["validation"]["mape"],
+            **({"cap_windows": windows} if doc.get("release_policy") else {}),
         )
     return result
 

@@ -188,6 +188,11 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
 
     sealed = load(plan)
     controller = sealed["clock"]["controller"] if is_video else sealed["transition"]
+    if not is_video:
+        check(
+            block.get("release_policy") == sealed.get("release_policy"),
+            "cap expiry omitted or changed",
+        )
     source = B / "profiles" / ("p" + str(int(controller["run"]))) / "switch.json"
     check(
         block["video_nccl"] == ENV
@@ -488,6 +493,8 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
                 reset_spill_ms=t["reset_spill_ms"],
             )
         else:
+            if sealed.get("release_policy"):
+                roll[a]["early_releases"] = t["early_releases"]
             roll[a].update(
                 T_through_reset_s=t["T_through_reset_s"],
                 E_through_reset_j=t["E_through_reset_j"],
@@ -596,6 +603,14 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
     else:
         tests["complete_telemetry"] = detail["gates"]["complete_telemetry"]
         tests["confirmed_sm"] = detail["gates"]["confirmed_sm"]
+        if sealed.get("release_policy"):
+            for name in (
+                "reset_inside_all_meters",
+                "reset_before_estimated_fanin",
+                "two_in_cap_probes",
+                "long_enough_cap",
+            ):
+                tests[name] = detail["gates"][name]
     tests["clean_shm"] = load(raw / "rank_exit.json")["psm_left"] in ([], 0)
     tests["unblocked_write"] = all(q["cw_wait_max_ms"] <= 15 for q in roll.values())
     info = dict(
@@ -609,7 +624,9 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         release_ms=controller["reset_ms"],
         priming=detail["priming"] if is_video else prove(data, sealed, True),
         anchor_and_replay_errors_separate=True,
-        release_scope="Arachne includes phase resets in T and E. FlexSP releases the final vector after T and E. In both systems the secondary window ends after two consecutive default Boost readbacks on the local device, before gathering the confirmation records.",
+        release_scope="FlexSP returns to Boost inside T,E. The secondary window includes two passive Boost reads. Fan-in is a proxy from the same-node monotonic epoch plus pre-reduction CUDA duration. Independent reads between reset ACK and this proxy are separate evidence."
+        if sealed.get("release_policy")
+        else "Arachne includes phase resets in T and E. FlexSP releases the final vector after T and E. In both systems the secondary window ends after two consecutive default Boost readbacks on the local device, before gathering the confirmation records.",
         measurement_scope="Independent Boost diagnostic. 10 warmups excluded, 50 measurements each of Native and L1 only. Three L2 arms unmeasured. Never pooled."
         if boost_pair
         else "10 warmups excluded. 50 measured per arm. Static prior used for Full. One complete block per cell.",
@@ -621,7 +638,7 @@ def reconstruct(n, meter, out, lease, hold, *, boost_pair=False):
         plan_sha256=block["plan_sha256"],
         workload_sha256=digest(json.dumps(tape, separators=(",", ":")).encode()),
         run=n,
-        definition="Top-level lock counts are nonzero applied rank windows. In the arm table, Arachne planned and applied counts are gangs, FlexSP uses rank iterations. Only clock_writes and lock_writes count verified physical commands. Sample coverage follows controller acknowledgment through compute end.",
+        definition="Top-level lock counts are nonzero applied rank windows. In the arm table, Arachne planned and applied counts are gangs, FlexSP uses rank iterations. Only clock_writes and lock_writes count verified physical commands. Sample coverage follows controller acknowledgment until compute end or an earlier reset submission.",
         warmup=10,
         measured=50,
         FLOP_r=1.0,

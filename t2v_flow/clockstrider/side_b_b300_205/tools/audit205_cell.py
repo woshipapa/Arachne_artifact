@@ -139,7 +139,9 @@ def flex_window(j, r, v):
         rank=r,
         phase="train",
         start_ns=lo,
-        end_ns=v["compute_end_ns"],
+        end_ns=min(v["compute_end_ns"], j["terminal_reset"]["begin_ns"])
+        if f and j["records"][0].get("cap_observation")
+        else v["compute_end_ns"],
         mhz=f,
         eligible_ns=max(lo, ack["end_ns"]) if ack and r in ack["changed"] else lo,
     )

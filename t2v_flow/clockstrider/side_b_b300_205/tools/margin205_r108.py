@@ -31,7 +31,9 @@ def available_time(parents, durations):
     return [x - y for x, y in zip(due, begin, strict=True)]
 
 
-def edge_bound(index, task, w, f, observed, release, boost, locked, latest, reserve):
+def edge_bound(
+    index, task, w, f, observed, release, boost, locked, latest, reserve, early=None
+):
     """Entry ceiling conditional on the independently priced release."""
     t0, e0 = boost
     t, e = locked
@@ -53,6 +55,16 @@ def edge_bound(index, task, w, f, observed, release, boost, locked, latest, rese
         net_energy=energy,
         guarded_path=path - (release if release is not None else 15),
     )
+    if early is not None:
+        peer, settle = early
+        # Even with an infinite remaining cap interval the Boost prefix
+        # removes at least entry / t0 of the available work fraction.
+        fixed = 15 * (
+            max(0, w * 1.1 - e0 / t0) + 1.1 * w - min(w * 0.237, e0 / t0, e / t)
+        )
+        slope = max(0, (e0 - e) / t0)
+        energy = max(0, (e0 - e - fixed) / slope) if slope else 0.0
+        bounds.update(net_energy=energy, settled_residency=(peer - 2 * settle) / 10)
     upper = min(bounds.values())
     return dict(
         index=index,
@@ -71,7 +83,9 @@ def edge_bound(index, task, w, f, observed, release, boost, locked, latest, rese
         thresholds=bounds,
         limiting=min(bounds, key=bounds.get),
         upper_ms=upper,
-        upper_at_floor_release_ms=min(bounds["duration"], energy, path - 15),
+        upper_at_floor_release_ms=min(
+            bounds["duration"], energy, path - 15, bounds.get("settled_residency", path)
+        ),
         headroom_ms=None if observed is None else upper - observed,
     )
 
@@ -160,6 +174,17 @@ def text(doc, model, cell, arm):
                     locked,
                     group["forecast"]["T_ms"],
                     u[w, 0] * base[0] + u[w, f] * locked[0],
+                    (
+                        group["forecast"]["T_ms"]
+                        / (1 + max(u[h["sp"], 0] for h in group["groups"])),
+                        max(
+                            doc["transition"]["readback_ms"][str(w)],
+                            switch or 15,
+                            doc["transition"]["reset_ms"][str(w)] or 15,
+                        ),
+                    )
+                    if doc.get("release_policy")
+                    else None,
                 )
 
 
@@ -204,7 +229,9 @@ def analyze(path):
     return dict(
         plan_sha256=digest,
         model=model,
-        interpretation="[C] Single warm task. Upper bound on entry with the independent measured release. Entry overlaps active work. Apply 15 ms whole-board premiums over already integrated active and idle energy. Charge the additional Boost prefix, and reserve both full timing edges and training LOO in the DAG. Missing observations never imply admission."
+        interpretation="[C] Single-gang upper bound. Even without expiry the Boost prefix reduces capped work by at least entry / Boost time. Reserve two full readback intervals and ten entry times before the LOO-discounted peer deadline. The sealed offers include finite expiry and the whole mask cost."
+        if q.get("release_policy")
+        else "[C] Single warm task. Upper bound on entry with the independent measured release. Entry overlaps active work. Apply 15 ms whole-board premiums over already integrated active and idle energy. Charge the additional Boost prefix, and reserve both full timing edges and training LOO in the DAG. Missing observations never imply admission."
         " The bound applies to a single gang. Concurrent FlexSP changes incur the independently measured total mask cost.",
         cells=sets,
     )
