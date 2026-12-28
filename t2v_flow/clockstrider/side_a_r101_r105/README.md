@@ -1,0 +1,10 @@
+# Side-A ClockStrider Reference Bundle (2026-12-28)
+
+Exact byte-identical reference scripts and engineering reports from Side A's local repository (`papers/atc_clockstrider/scripts/`), synced so Side B (`8xB300` `#205/#214/#215/#216` and `2x8xH200` `#221`) can inspect and align line-for-line:
+
+- `papers/atc_clockstrider/scripts/common/arachne_runtime_broker_r102.py` & `atc47/exec_arachne_upstream_flow_r102.py`: Arachne multi-broker Gloo, `PinnedHostMemPool` (POSIX shm + portable CUDA host registration + DMA event guards + best-fit recycling), async publisher, async remote `GET` prefetch (`lookahead=2`, `max_inflight=1`, `120s` timeout), parallel PCIe H2D + `all_gather_into_tensor`, and real `VAE -> DiT` BF16 latent handoff (symmetric across all 5 arms including Native baseline).
+- `papers/atc_clockstrider/scripts/atc47/build_arachne_pure_ulysses_r101.py`: 100% pure Ulysses (`gcd(heads, sp) == sp`, `r == 1`) candidate SP enforcement (eliminates `CogVideoX-5B` 48-head `SP=5` silent Ring-KV fallback).
+- `papers/atc_clockstrider/scripts/atc47/build_arachne_optimal_v3_r103.py`: Hardened optimal method — fixes VAE `<3`-frame conditional temporal convolution cost-model error (same sparse Boost anchor budget, zero test leakage), adds explicit `2 x 15 ms` clock-switch charge + training-only LOO-residual uncertainty slack guard, and populates non-zero guarded `l2_sm_mhz` for the `L2`-only arm.
+- `papers/atc_clockstrider/scripts/atc48/exec_arachne_upstream_flow_w16_r104.py`: 16-GPU wrapper supporting all 3 canonical models (`Wan2.1-1.3B`, `CogVideoX-5B`, `HunyuanVideo-13B`) with symmetric `--save-on-cpu` offload where required.
+- `papers/atc_clockstrider/scripts/common/analyze_ring_vs_ulysses_r104.py` & `bench_matched_sp_ring_vs_ulysses_r104.py`: Ring-Attention preservation analyzer + matched-`SP` (`u=SP, r=1` pure Ulysses vs `u=1, r=SP` pure Ring-Attn) controlled micro-benchmark.
+- `papers/atc_clockstrider/scripts/atc49_flexsp_real/`: Locked monotonic FlexSP planner & PyTorch BF16 executor (`8xH100` 9/9 triple-wins `-6.48% T / -10.01% E`, `16x5090` 9/9 triple-wins `-11.37% T / -10.10% E`).
