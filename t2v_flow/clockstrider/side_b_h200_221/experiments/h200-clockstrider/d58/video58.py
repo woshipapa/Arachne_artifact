@@ -229,6 +229,9 @@ def pilot(plan, rank, device, gather, group, board, clock, log):
         from unified221.pair_prices import install
 
         install(plan, groups, rank, device, gather, group)
+        from unified221 import wide_pilot
+
+        links = wide_pilot.before(plan, rank, gather)
     net = Video(plan, rank, device, groups)
     admit(net, plan["largest"], gather, rank)
     rows = []
@@ -313,4 +316,6 @@ def pilot(plan, rank, device, gather, group, board, clock, log):
         )
         rows.append(row)
         record(log, row, i + 1)
+    if "pair2" in plan:
+        wide_pilot.after(plan, rank, gather, links)
     return rows

@@ -53,6 +53,10 @@ def run():
     with contextlib.ExitStack() as stack:
         # Inactive participants wait for a full-depth remote control arm.
         minutes = 120 if n == 16 and plan["kind"] in ("matched", "global-check") else 10
+        if n == 16 and plan["kind"] == "video-pilot" and "pair2" in plan:
+            from unified221.wide_pilot import default_minutes
+
+            minutes = default_minutes(plan)
         dist.init_process_group("gloo", timeout=timedelta(minutes=minutes))
         stack.callback(dist.destroy_process_group)
         rank = dist.get_rank()

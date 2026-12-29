@@ -206,6 +206,17 @@ The optional 16-process Gloo loopback check takes an operator-supplied
 video plan. It delays the last source on every disjoint control edge and
 checks readiness at every receiver. It contains no GPU measurements.
 
+## Wide video pilot connectivity
+
+The two-site video service grid with SP12 has four inactive participants.
+Their default group can wait up to 30 minutes for an entire model pass.
+Per-transfer, broker and local progress deadlines are unchanged. Before
+and after acquisition the two endpoint sets and TCP keepalive options are
+verified. Only existing connections between workers are eligible. The
+optional CPU probe uses 16 loopback ranks and 16 channels. Its elapsed
+time is a protocol check and contributes no calibration or GPU result.
+Language service measurements use their existing group settings.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.
