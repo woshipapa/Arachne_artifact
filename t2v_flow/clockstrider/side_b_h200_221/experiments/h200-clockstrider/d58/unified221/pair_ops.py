@@ -258,6 +258,8 @@ def latent_trial(item, model, plan, rank, device, board, gather):
                         blocks=len(set(pools()) - set(before)),
                     )
                 )
+        # Outside all meters, finish every directory snapshot before any owner unlinks.
+        dist.barrier()
     finally:
         transport.close()
     dist.barrier()

@@ -114,6 +114,13 @@ and the independent Cog SP4 control. The five-arm Cog widths remain
 1, 2, 3 and 6. The runtime still requires full agreement with measured
 per-rank payloads.
 
+## Shared memory observation in the two-node control
+
+Once all transfer meters have stopped and all actors have read the final
+pool snapshot, the control joins the CPU ranks before releasing storage.
+This keeps an early owner from unlinking a segment while a peer counts
+segments. No extra join runs inside a transfer or application interval.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.
