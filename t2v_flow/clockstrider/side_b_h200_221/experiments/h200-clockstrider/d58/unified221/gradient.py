@@ -37,7 +37,7 @@ class HostGrads:
         self.seen = set()
         self.steps = 0
 
-    def flush(self):
+    def flush(self, boundary=None):
         import torch
 
         t0 = monotonic_ns()
@@ -61,6 +61,8 @@ class HostGrads:
                     added += n
                 else:
                     dest.copy_(g, non_blocking=False)
+                if boundary is not None and not copied:
+                    boundary.after_copy(n)
                 copied += n
                 p.grad = None
         if not used:

@@ -2,7 +2,7 @@
 
 import csv
 from pathlib import Path
-from package58 import EXP
+from package58 import EXP, replacement
 from register import read, filehash, sha, git
 from plan58 import root, base_dir, check_list
 
@@ -15,16 +15,28 @@ def layout(meta):
     return sites
 
 
+def enrollment(proof):
+    plan = root() / proof["plan"]
+    assert filehash(plan) == proof["plan_sha256"]
+    if replacement(read(plan)):
+        assert layout(proof) == ("a", "d")
+        d = base_dir() / "pair2/identity.json"
+    else:
+        d = root() / EXP / "d58/identity.json"
+    pin = sha(git(root(), "show", proof["code"] + ":" + str(d.relative_to(root()))))
+    assert pin == filehash(d)
+    claims = read(d)
+    assert len(claims["a"]) == len(claims["d"]) == 8
+    assert len(set(claims["a"] + claims["d"])) == 16
+    return claims, pin
+
+
 def workers(raw):
     check_list(raw)
     proof = read(raw / "receipt.json")
     sites = layout(proof)
     assert proof["process_pass"]
-    d = root() / EXP / "d58/identity.json"
-    claims = read(d)
-    assert sha(
-        git(root(), "show", proof["code"] + ":" + str(d.relative_to(root())))
-    ) == filehash(d)
+    claims, pin = enrollment(proof)
     world = len(sites) * 8
     allrows = read(raw / sites[0] / EXP / "workers.json")
     assert len(allrows) == world and len({r["uuid_hash"] for r in allrows}) == world
@@ -37,6 +49,8 @@ def workers(raw):
         assert rec["code"] == read(path / "source.json")
         assert rec["code"]["code"] == proof["code"]
         assert rec["plan"] == proof["plan_sha256"]
+        assert rec["code"]["bindings"][EXP + "identity.json"] == pin
+        assert filehash(path / "identity.json") == pin
         assert read(path / "identity.json") == claims
         assert (path / "node_rcs.txt").read_text().split() == [k, "0"]
         assert read(path / "after.json") == dict(idle=True, leaked=[])

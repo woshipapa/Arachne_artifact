@@ -3,6 +3,7 @@
 from time import monotonic_ns as ns
 import torch
 import torch.distributed as dist
+from unified221 import edge
 from fabric import counters
 from handoff58 import pools
 from io58 import touch
@@ -43,16 +44,24 @@ def video(engine, source, tasks, program, clock, epoch):
         before = counters(pg) if op == "DIT" else None
         body = ns()
         target = program.targets[i]
+        j = engine.mine[pos + 1] if pos + 1 < len(engine.mine) else None
+        boundary = None
+        if op == "DIT" and j is None and edge.enabled(net.plan):
+            boundary = edge.Boundary(
+                program, clock, i, torch.cuda.Event(enable_timing=False)
+            )
         fresh = clock.submit(target, str(i))
         if op == "VAE":
             shard = net.encode(t, seed)
         else:
-            length = net.dit(t, latent, seed)
+            length = net.dit(t, latent, seed, boundary=boundary)
             del latent
         torch.cuda.current_stream(engine.dev).synchronize()
         z = ns()
-        j = engine.mine[pos + 1] if pos + 1 < len(engine.mine) else None
-        program.after(clock, i, j)
+        if boundary is None:
+            program.after(clock, i, j)
+        else:
+            release_marker = boundary.finish()
         if op == "VAE":
             latent = net.reconstruct(t, shard)
             torch.cuda.current_stream(engine.dev).synchronize()
@@ -84,6 +93,8 @@ def video(engine, source, tasks, program, clock, epoch):
                 a2a_ms=grad["a2a_ms"] if grad else 0.0,
             )
         )
+        if boundary is not None:
+            phases[-1]["release_edge"] = release_marker
         events.extend([("handoff", body), ("active", z)])
         touch()
     engine.edges.drain()
@@ -141,6 +152,8 @@ def flex(engine, source, tasks, program, clock, epoch):
     end = ns()
     visits = sum(net.visits) - before
     assert visits == net.depth * 2 * len(lengths)
+    a2a = net.timer.markers.count("a2a_wait_ms")
+    assert a2a == int(engine.w > 1) * 9 * net.depth * len(lengths)
     engine.loss = total
     phases = [
         dict(
@@ -160,6 +173,7 @@ def flex(engine, source, tasks, program, clock, epoch):
         phases=phases,
         intersite=link,
         dp_buckets=expected,
+        a2a_calls=a2a,
         events=[
             ("handoff", start),
             ("active", ready),

@@ -1,0 +1,111 @@
+"""Opt-in release during the existing synchronous gradient copy, never after a new wait."""
+
+from time import monotonic_ns as ns
+
+MODE = "r123-first-d2h-v1"
+
+
+def enabled(plan):
+    binding = plan.get("chronology", {}).get("release_edge")
+    if binding is None:
+        return False
+    assert binding["mode"] == MODE and plan["kind"] == "video"
+    return True
+
+
+class Boundary:
+    """Single-use marker on the last local DiT. Boost visits the same code."""
+
+    def __init__(self, program, clock, i, event):
+        assert program.local[-1] == i
+        self.program, self.clock, self.i = program, clock, i
+        self.record = dict(index=i, expected=program.targets[i], following=0)
+        self.event = event
+
+    def backward_enqueued(self):
+        assert "enqueued" not in self.record
+        self.event.record()
+        self.record["enqueued"] = ns()
+
+    def after_copy(self, nbytes):
+        assert nbytes > 0 and "enqueued" in self.record and "queried" not in self.record
+        check = ns()
+        ready = self.event.query()
+        self.record.update(check=check, queried=ns(), copied=nbytes, ready=bool(ready))
+        if ready:
+            before = self.program.lookahead
+            self.program.after(self.clock, self.i, None)
+            self.record.update(posted=ns(), requested=self.program.lookahead > before)
+
+    def finish(self):
+        # Misses use the unchanged completion edge, but never pass the trial.
+        if not self.record["ready"]:
+            self.program.after(self.clock, self.i, None)
+            self.record.update(posted=ns(), requested=False)
+        return dict(self.record)
+
+
+def support(points, set_end, request, start, end, hz):
+    """Only adjacent, in-window, post-ack and pre-release target observations count."""
+    assert hz > 0 and start < end
+    lo = max(start, set_end)
+    hi = min(end, request)
+    return sum(
+        b[0] - a[0]
+        for a, b in zip(points, points[1:])
+        if lo <= a[0] < b[0] <= hi
+        and b[0] - a[0] <= 50_000_000
+        and max(abs(hz - a[1]), abs(hz - b[1])) <= 15
+    )
+
+
+def inspect(rank, points):
+    faults = []
+    phases = rank.get("phases", [])
+    for j, p in enumerate(phases):
+        mark = p.get("release_edge")
+        if mark is None:
+            continue
+        assert (
+            j == len(phases) - 1 and p["i"] == mark["index"] and mark["following"] == 0
+        )
+        assert p["gradient"] and 0 < mark["copied"] <= p["gradient"]["payload_bytes"]
+        assert (
+            p["start"]
+            <= mark["enqueued"]
+            <= mark["check"]
+            <= mark["queried"]
+            <= p["end"]
+        )
+        if not mark["ready"]:
+            faults.append("gradient_event_not_ready")
+        else:
+            assert mark["queried"] <= mark["posted"] <= p["end"]
+        hz = p["target"]
+        assert mark["expected"] == hz
+        if not hz:
+            assert not mark["requested"]
+            continue
+        cmd = rank["writes"]
+        match = [k for k, v in enumerate(cmd) if v["phase"] == f"upshift-{p['i']}"]
+        if len(match) != 1 or not match[0] or not mark["requested"]:
+            faults.append("terminal_not_advanced")
+            continue
+        k = match[0]
+        frozen, reset = cmd[k - 1], cmd[k]
+        assert frozen["target"] == hz and reset["target"] == 0
+        assert mark["queried"] <= reset["submitted"] <= mark["posted"] < p["end"]
+        observed = support(
+            points, frozen["end"], reset["submitted"], p["start"], p["end"], hz
+        )
+        span = p["end"] - p["start"]
+        if observed * 2 < span:
+            faults.append("terminal_coverage_lt_half")
+        for name, value in dict(
+            observed_ns=observed,
+            duration_ns=span,
+            advanced_ns=p["end"] - reset["submitted"],
+            margin_ns=rank["b"] - reset["end"],
+        ).items():
+            assert mark.setdefault(name, value) == value
+    return faults

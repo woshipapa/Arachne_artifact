@@ -133,7 +133,7 @@ class Video:
         assert tuple(shard.shape) == self.ref.encoder_shape(work)
         return shard
 
-    def dit(self, work, latents, seed):
+    def dit(self, work, latents, seed, *, boundary=None):
         ranks = work["gpus"]
         sc = self.context(ranks, self.heads, self.rank)
         assert (sc["u"], sc["r"]) == pure(self.model, len(ranks), self.plan["world"])
@@ -156,7 +156,9 @@ class Video:
             z.grad is not None and z.grad.shape == z.shape and z.grad.dtype == z.dtype
         )
         if self.grads is not None:
-            receipt = self.grads.flush()
+            if boundary is not None:
+                boundary.backward_enqueued()
+            receipt = self.grads.flush(boundary)
             receipt.update(self.traffic.delta(wire, len(ranks), self.depth))
             receipt["a2a_ms"] = self.comm.a2a_ms - a2a
             self.micro_log.append(receipt)

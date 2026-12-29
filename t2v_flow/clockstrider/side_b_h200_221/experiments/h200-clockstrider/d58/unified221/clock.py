@@ -175,4 +175,7 @@ def inspect_writes(rank, points):
             errors.append("park_restore_after_arrival")
         if park["trigger"] != "timer":
             errors.append("park_early_arrival")
+    from unified221.edge import inspect
+
+    errors.extend(inspect(rank, points))
     return sorted(set(errors))

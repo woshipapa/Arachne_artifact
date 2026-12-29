@@ -34,6 +34,24 @@ The opt-in path in `run.py` dispatches a version-bound plan to `unified221/repla
 
 This directory includes only the video controller dependencies. The optional language controller is loaded solely by the language path in its own repository.
 
+## R123 optional release timing and transport verification
+
+The default release point is unchanged. Independent trials use the final
+local DiT only. Record completion on the existing stream, query once after
+the first blocking BF16 gradient copy and submit the return to Boost only
+if the following clock is zero. The endpoint and all CPU accumulation
+remain inside each measurement. Check every interval including the host
+transfer. Missing event completion or sampled coverage below half of a
+locked terminal task disqualifies the trial. The input, phase assignments
+and full forecast remain tied to the sealed parent. No field enables a
+new main experiment without separate registration.
+
+The two-node path checks enrollment against the individual run's code
+and verifies link measurements independently for attention and full
+gradient traffic. Only the enrollment selector and offline auditor are
+provided. Deployment, device lists, real measurements and inputs remain
+outside this distribution. Unit tests use generated data.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.

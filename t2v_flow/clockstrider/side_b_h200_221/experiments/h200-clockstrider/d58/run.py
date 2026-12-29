@@ -88,7 +88,7 @@ def run():
         stack.callback(board.close)
         from clock_segments import single_slot
 
-        if "unified" in plan and plan["kind"] in ("video", "flex"):
+        if "unified" in plan and plan["kind"] in ("video", "flex", "flexpilot"):
             from unified221.clock import MeteredClock
 
             from unified221.registry import DEVICE
@@ -148,6 +148,8 @@ def run():
             from video58 import pilot as worker
         elif plan["kind"] == "global-check":
             from global58 import probe as worker
+        elif plan["kind"] == "paired-link":
+            from unified221.network import probe as worker
         elif plan["kind"] == "video-link":
             from lanes58 import probe as worker
         elif plan["kind"] == "mesh":

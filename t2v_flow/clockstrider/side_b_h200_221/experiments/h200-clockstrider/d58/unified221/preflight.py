@@ -116,11 +116,28 @@ def sealed(path):
     )
     assert data["input_manifest"] == committed(base_dir() / "r108/SHA256SUMS")
     proof = data["provenance"]
+    if data["kind"] == "flex":
+        from unified221.flex_reg import pilot
+
+        reg = pilot(data["world"], data["model"])
+        assert reg["inputs"] == data["chronology"]["documents"]
+        assert reg["chronology"]["inputs"][data["domain"]] == data["source_inputs"]
+        assert reg["chronology"]["registration"] == proof["registration"]
+        assert proof["grids"] == committed(base_dir() / "unified-flex-reg-1/SHA256SUMS")
+        from primes58 import binding
+
+        assert data["chronology"]["shape_init"] == binding(data)
     assert proof["manifest"] == committed(
         base_dir() / "raw" / proof["pilot"] / "SHA256SUMS"
     )
+    extra = {}
+    if "release_edge" in data["chronology"]:
+        from unified221.edge_trial import verify_registration
+
+        extra["fit_manifest"] = verify_registration(data)
     return dict(
         preflight(data),
+        **extra,
         sha=committed(path),
         manifest=filehash(path.parent / "SHA256SUMS"),
     )
