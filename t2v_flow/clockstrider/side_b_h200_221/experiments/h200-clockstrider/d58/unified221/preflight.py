@@ -52,6 +52,15 @@ def preflight(data):
             choice = record[path]
             tasks = choice["tasks"]
             assert len(tasks) == len(choice["targets"]) and tasks
+            if not flex and "tcp124" in data["chronology"]:
+                from video_replay import fence_routes
+
+                routes = fence_routes(tasks)
+                assert len({(a, b, t) for _, _, a, b, t in routes}) == len(routes)
+                for p, q, sender, receiver, tag in routes:
+                    assert 0 <= p < q and sender != receiver
+                    assert sender in tasks[p]["gpus"] and receiver in tasks[q]["gpus"]
+                    assert p in tasks[q]["parents"] and tag == 4000 + q * 32 + p
             assigned = []
             for j, t in enumerate(tasks):
                 ranks = t["gpus"]

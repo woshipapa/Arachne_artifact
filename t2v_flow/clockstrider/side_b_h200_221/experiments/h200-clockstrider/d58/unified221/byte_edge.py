@@ -7,14 +7,16 @@ No timer, added stream, tensor conversion, extra copy or GPU synchronization.
 
 MODE = "r123-first-third-d2h-v1"
 TRIAL = "edge123pc360t"
-SITE_TRIAL = "edge124pc360t"
-TRIALS = (TRIAL, SITE_TRIAL)
+INITIAL_SITE_TRIAL = "edge124pc360t"
+SITE_TRIAL = "edge124pc360f"
+SITE_TRIALS = (INITIAL_SITE_TRIAL, SITE_TRIAL)
+TRIALS = (TRIAL, *SITE_TRIALS)
 
 
 def verify_trial(plan, name):
     assert name in TRIALS
-    assert ("tcp124" in plan["chronology"]) == (name == SITE_TRIAL)
-    if name == SITE_TRIAL:
+    assert ("tcp124" in plan["chronology"]) == (name in SITE_TRIALS)
+    if name in SITE_TRIALS:
         from unified221.fabric124 import verify_binding
 
         verify_binding(plan)

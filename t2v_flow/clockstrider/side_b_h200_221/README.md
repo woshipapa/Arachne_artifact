@@ -193,6 +193,19 @@ The shared planner, replay checks and CPU tests are included in both
 execution trees. The language planner does not use this topology change.
 Earlier notes on asymmetric splits refer to the older video protocol.
 
+## Control dependencies after video placement changes
+
+An explicit control dependency can survive a placement change which
+separates all predecessor and successor ranks. In that case each predecessor
+sends a completion byte to each successor after its existing phase and
+publication. Each receiver waits for all of its incoming completions. The
+original shared-rank rule, R102 payload ownership, physical ranks, input
+order, clock policy, timer and accounting stay unchanged.
+
+The optional 16-process Gloo loopback check takes an operator-supplied
+video plan. It delays the last source on every disjoint control edge and
+checks readiness at every receiver. It contains no GPU measurements.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.

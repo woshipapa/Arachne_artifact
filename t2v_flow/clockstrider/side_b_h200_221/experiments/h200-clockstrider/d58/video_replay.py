@@ -11,29 +11,49 @@ from fabric import counters
 import clock_segments
 
 
+def fence_routes(tasks):
+    """Compile all non-data edges in the existing topological order.
+
+    Keep the old rank-reuse rule for intersecting groups. VAE colocation can
+    separate both ends of an explicit control dependency. Then no rank can
+    stand in for the whole parent, so every predecessor sends a completion
+    byte to every successor. A sender releases only after its own task and
+    publication. R102 remains responsible for all latent data dependencies.
+    """
+    messages = []
+    for i, task in enumerate(tasks):
+        dst = set(task["gpus"])
+        assert dst and len(dst) == len(task["gpus"])
+        assert len(set(task["parents"])) == len(task["parents"])
+        for p in task["parents"]:
+            assert 0 <= p < i
+            parent = tasks[p]
+            if parent["name"] == task["args"].get("data_source_task"):
+                continue
+            src = set(parent["gpus"])
+            shared = src & dst
+            senders = (min(shared),) if shared else sorted(src)
+            tag = 4000 + i * 32 + p
+            for receiver in dst - src:
+                for sender in senders:
+                    messages.append((p, i, sender, receiver, tag))
+    return messages
+
+
 class Edges:
-    """Rank-reuse fences only. R102 owns the BF16 data edge."""
+    """Post receives before execution and retire sends at the existing drain."""
 
     def __init__(self, tasks, rank):
         self.rx = defaultdict(list)
         self.dest = defaultdict(list)
         self.tx = []
         self.one = torch.ones(1, dtype=torch.uint8, device="cpu")
-        for i, t in enumerate(tasks):
-            for p in t["parents"]:
-                parent = tasks[p]
-                if parent["name"] == t["args"].get("data_source_task"):
-                    continue
-                # Every successor rank shared with its predecessor already
-                # observes local program order. Fence the other participants.
-                sender = min(set(parent["gpus"]) & set(t["gpus"]))
-                tag = 4000 + i * 32 + p
-                for dst in set(t["gpus"]) - set(parent["gpus"]):
-                    if rank == dst:
-                        buf = torch.empty_like(self.one)
-                        self.rx[i].append((buf, dist.irecv(buf, src=sender, tag=tag)))
-                    if rank == sender:
-                        self.dest[p].append((dst, tag))
+        for p, i, sender, receiver, tag in fence_routes(tasks):
+            if rank == receiver:
+                buf = torch.empty_like(self.one)
+                self.rx[i].append((buf, dist.irecv(buf, src=sender, tag=tag)))
+            if rank == sender:
+                self.dest[p].append((receiver, tag))
 
     def wait(self, i):
         for v, req in self.rx[i]:

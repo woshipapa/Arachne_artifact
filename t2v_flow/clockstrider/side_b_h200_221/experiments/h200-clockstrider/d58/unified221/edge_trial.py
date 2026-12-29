@@ -23,10 +23,12 @@ GROUP_PILOT = "c123pc360g"
 GROUP_TRIAL = "edge123pc360g"
 PEER_TRIAL = "edge123pc360k"
 BYTE_TRIAL = byte_edge.TRIAL
+INITIAL_SITE_TRIAL = byte_edge.INITIAL_SITE_TRIAL
 SITE_TRIAL = byte_edge.SITE_TRIAL
 PAIR_TRIALS = (PAIR_TRIAL, GROUP_TRIAL, PEER_TRIAL, *byte_edge.TRIALS)
 ENTRIES = {
-    SITE_TRIAL: (GROUP_PILOT, "TCP-124-EDGE-1.md"),
+    INITIAL_SITE_TRIAL: (GROUP_PILOT, "TCP-124-EDGE-1.md"),
+    SITE_TRIAL: (GROUP_PILOT, "TCP-124-EDGE-2.md"),
     BYTE_TRIAL: (GROUP_PILOT, "PAIR-2-EDGE-THIRD-1.md"),
     PEER_TRIAL: (GROUP_PILOT, "PAIR-2-PEERS-1.md"),
     GROUP_TRIAL: (GROUP_PILOT, "PAIR-2-OPS-GRADIENT-8.md"),
@@ -38,8 +40,8 @@ ENTRIES = {
 
 def variant(base, protocol, original, manifest, trial=TRIAL):
     assert base["kind"] == "video"
-    assert ("tcp124" in base["chronology"]) == (trial == SITE_TRIAL)
-    if trial == SITE_TRIAL:
+    assert ("tcp124" in base["chronology"]) == (trial in byte_edge.SITE_TRIALS)
+    if trial in byte_edge.SITE_TRIALS:
         byte_edge.verify_trial(base, trial)
     if trial in PAIR_TRIALS:
         assert base["world"] == 16 and base["model"] == "cogvideox_5b"
@@ -87,7 +89,9 @@ def original(trial=TRIAL):
     from unified221.revision import PLANS, PLANS124, oracle_path
 
     pilot, note = ENTRIES[trial]
-    folder = base_dir() / (PLANS124 if trial == SITE_TRIAL else PLANS) / pilot
+    folder = (
+        base_dir() / (PLANS124 if trial in byte_edge.SITE_TRIALS else PLANS) / pilot
+    )
     check_list(folder)
     plan = folder / "plan.json"
     manifest = committed(folder / "SHA256SUMS")
@@ -96,7 +100,7 @@ def original(trial=TRIAL):
     assert read(score)["plan"] == manifest
     protocol = committed(base_dir() / note)
     data = variant(read(plan), protocol, committed(plan), manifest, trial)
-    if trial == SITE_TRIAL:
+    if trial in byte_edge.SITE_TRIALS:
         # The new GA changed placement. An earlier plan is not a valid parent.
         from unified221.fabric124 import verify_training
         from unified221.audit124 import replay
@@ -109,6 +113,16 @@ def original(trial=TRIAL):
         verify(
             read(audit / "audit.json"), dict(manifest=manifest, **replay(data, folder))
         )
+    if trial == SITE_TRIAL:
+        # Only a control-fence implementation fix is eligible for this replay.
+        # Both arms, input identities, scores, targets, and byte rule must match.
+        previous = base_dir() / "unified-trials" / INITIAL_SITE_TRIAL
+        check_list(previous)
+        committed(previous / "SHA256SUMS")
+        committed(previous / "plan.json")
+        old = read(previous / "plan.json")
+        assert old == original(INITIAL_SITE_TRIAL)
+        require_same_experiment(old, data)
     if trial == BYTE_TRIAL:
         # Remove only the versioned event marker. The old execution order,
         # frequencies, peer contract, and all application fields must match.
@@ -124,6 +138,22 @@ def original(trial=TRIAL):
 
         verify(test, prior)
     return data
+
+
+def require_same_experiment(old, new):
+    from unified221.trace import verify
+
+    copy = deepcopy(new)
+    revised = copy["chronology"]["release_edge"]
+    original_edge = old["chronology"]["release_edge"]
+    assert (
+        revised["trial"] == SITE_TRIAL and original_edge["trial"] == INITIAL_SITE_TRIAL
+    )
+    assert revised["protocol"] != original_edge["protocol"]
+    for key in ("trial", "protocol"):
+        revised[key] = original_edge[key]
+    verify(copy, old)
+    assert copy == old
 
 
 def verify_registration(data):
