@@ -14,6 +14,27 @@ from unified221.replay import inputs, validate
 from unified221.registry import widths
 
 
+def check_video_wire(plan, task):
+    from link58 import bytes_per_direction
+
+    if plan["world"] != 16:
+        return
+    ranks = task["gpus"]
+    sp = len(ranks)
+    uniform = plan["scheme"] == "megatron"
+    if uniform:
+        assert sp == 4 and ranks == list(range(4 * task["slot"], 4 * task["slot"] + 4))
+    elif plan["model"] == "cogvideox_5b":
+        assert sp in (1, 2, 3, 6)
+    if task["args"]["task_type"] == "DIT":
+        b, f, h, w = task["shape"]
+        shape = (plan["model"], plan["domain"], h, w, "DIT", b, f, sp, 0)
+        expected = bytes_per_direction(shape, sum(r < 8 for r in ranks))
+        actual = task["remote_bytes_per_direction"]
+        assert type(actual) is int and actual == expected
+        assert not uniform or expected == 0
+
+
 def preflight(data):
     orders = validate(data)
     world = data["world"]
@@ -53,6 +74,7 @@ def preflight(data):
                     assert w in (
                         widths(world, data["model"]) if not uniform else [world // 4]
                     )
+                    check_video_wire(data, t)
                     assert source["shapes"][t["slot"]] == t["shape"]
                     assert t["args"]["sp"] == w
                     if key(t).op_kind == "DIT":

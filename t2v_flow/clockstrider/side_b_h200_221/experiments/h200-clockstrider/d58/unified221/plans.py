@@ -117,7 +117,7 @@ def uniform_video(source, groups):
     return rows
 
 
-def describe_video(tasks, spec, table):
+def describe_video(tasks, spec, table, *, uniform=False):
     items = deepcopy(tasks)
     for t in items:
         s = tuple(t["shape"])
@@ -126,12 +126,21 @@ def describe_video(tasks, spec, table):
         assert pure(spec["model"], w, spec["world"]) == (w, 1)
         row = table[s, op, w]
         t["phys"] = row["phys"]
-        if "physical" in row:
+        if row.get("uniform_only"):
+            assert uniform and spec["world"] == 16 and spec["model"] == "cogvideox_5b"
+            assert w == 4 and t["gpus"] == list(range(4 * t["slot"], 4 * t["slot"] + 4))
+        if spec["world"] == 16 and op == "DIT":
             left = sum(r < 8 for r in t["gpus"])
-            t["phys"] = row["physical"][left]
             b, f, h, width = s
             k = (spec["model"], spec["res"], h, width, op, b, f, w, 0)
-            t["remote_bytes_per_direction"] = link58.bytes_per_direction(k, left)
+            size = link58.bytes_per_direction(k, left)
+            if "physical" in row:
+                t["phys"] = row["physical"][left]
+            else:
+                # The SP4 control has no five-arm tariff. Both endpoints are
+                # local and the runtime still verifies explicit byte counts.
+                assert row.get("uniform_only") and size == 0
+            t["remote_bytes_per_direction"] = size
     return items
 
 
@@ -194,7 +203,9 @@ def build_video(folder, dest, workers):
                 ),
             )
             main.append(item)
-            hold = describe_video(uniform_video(src, uniform["groups"]), spec, table)
+            hold = describe_video(
+                uniform_video(src, uniform["groups"]), spec, table, uniform=True
+            )
             even.append(pair(src, hold, [], world, prov["idle_w"], uniform=True))
             print(
                 src["index"],

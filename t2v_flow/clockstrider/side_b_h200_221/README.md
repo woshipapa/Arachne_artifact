@@ -105,6 +105,15 @@ An incomplete trace on either node disqualifies the trial. Replay uses the
 registered controller timing. No normal arm opts into the trial by default.
 Only synthetic tests accompany the offline verifier.
 
+## Uniform control link contract
+
+The fixed 16-device video control uses four local groups of four devices.
+Each DiT task now carries its explicit directional byte count, including
+zero bytes on local groups. Preflight checks group membership, accounting
+and the independent Cog SP4 control. The five-arm Cog widths remain
+1, 2, 3 and 6. The runtime still requires full agreement with measured
+per-rank payloads.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.
