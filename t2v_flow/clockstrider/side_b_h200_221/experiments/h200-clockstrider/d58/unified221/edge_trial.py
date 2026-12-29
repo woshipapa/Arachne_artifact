@@ -18,7 +18,11 @@ DIRECT_PILOT = "c123dw360"
 DIRECT_TRIAL = "edge123dw360"
 PAIR_PILOT = "c123pc360"
 PAIR_TRIAL = "edge123pc360"
+GROUP_PILOT = "c123pc360g"
+GROUP_TRIAL = "edge123pc360g"
+PAIR_TRIALS = (PAIR_TRIAL, GROUP_TRIAL)
 ENTRIES = {
+    GROUP_TRIAL: (GROUP_PILOT, "PAIR-2-OPS-GRADIENT-8.md"),
     TRIAL: (PILOT, "EDGE-123-1.md"),
     DIRECT_TRIAL: (DIRECT_PILOT, "EDGE-123-2.md"),
     PAIR_TRIAL: (PAIR_PILOT, "EDGE-123-16.md"),
@@ -27,11 +31,14 @@ ENTRIES = {
 
 def variant(base, protocol, original, manifest, trial=TRIAL):
     assert base["kind"] == "video"
-    if trial == PAIR_TRIAL:
+    if trial in PAIR_TRIALS:
         assert base["world"] == 16 and base["model"] == "cogvideox_5b"
         assert base["geometry"] == [42, 48, 64]
         assert base["menu"] == [[1, 1], [2, 1], [3, 1], [6, 1]]
         assert base["chronology"]["video_link"] == base["provenance"]["link"]
+        if trial == GROUP_TRIAL:
+            operators = base["provenance"]["link"].get("operators", {})
+            assert operators.get("operators") == "op123d"
     else:
         assert base["world"] == 8 and base["model"] == "wan21_1_3b"
     assert base["domain"] == "360p" and base["scheme"] == "five"
@@ -40,7 +47,7 @@ def variant(base, protocol, original, manifest, trial=TRIAL):
     )
     from unified221.calibration import extended
 
-    assert extended(base) == (trial in (DIRECT_TRIAL, PAIR_TRIAL))
+    assert extended(base) == (trial in (DIRECT_TRIAL, *PAIR_TRIALS))
     assert "release_edge" not in base["chronology"]
     data = deepcopy(base)
     data["chronology"]["release_edge"] = dict(
@@ -50,7 +57,7 @@ def variant(base, protocol, original, manifest, trial=TRIAL):
         fit_manifest=manifest,
         trial=trial,
     )
-    if trial in (DIRECT_TRIAL, PAIR_TRIAL):
+    if trial in (DIRECT_TRIAL, *PAIR_TRIALS):
         data["chronology"]["release_edge"].update(
             restore_lead_ms=120.0, min_lock_phase_ms=500.0
         )
@@ -94,7 +101,7 @@ def summary(records, meta):
     active = Counter()
     issues = []
     detail = []
-    world = 16 if meta["name"] == PAIR_TRIAL else 8
+    world = 16 if meta["name"] in PAIR_TRIALS else 8
     assert meta["name"] in ENTRIES and meta["identity"]["card_count"] == world
     assert meta["telemetry_windows"] == 300 * world
     coverage = [Counter() for _ in range(world)]

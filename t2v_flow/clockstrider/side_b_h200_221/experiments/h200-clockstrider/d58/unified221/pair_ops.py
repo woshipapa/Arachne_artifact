@@ -143,7 +143,65 @@ def layer_trial(item, model, rank, device, board):
     return dict(rec, readings=readings)
 
 
+def grouped_dp(item, pipe, rank, device, board):
+    """Keep set-up and elementwise checks outside each eight-call meter."""
+    from mesh58 import exchange_gradients
+    from unified221.pair_contract import CALLS
+
+    assert item["mib"] == 64 and item["calls_per_window"] == CALLS
+    assert item["repeats"] == 3
+    leaders = list(range(pipe.base, pipe.base + 8))
+    params = []
+    for _ in range(CALLS):
+        data = torch.empty(item["mib"] * 2**19, dtype=torch.bfloat16, device=device)
+        q = torch.nn.Parameter(data)
+        q.grad = torch.empty_like(q)
+        params.append(q)
+    results = []
+    for j in range(item["repeats"] + 1):
+        # Retain one unmetered admission call. Each measured call has a unique
+        # exact BF16 result, so reusing a stale gradient cannot pass.
+        work = params if j else params[:1]
+        offset = 1 + (j - 1) * CALLS if j else 0
+        for k, tensor in enumerate(work):
+            tensor.grad.fill_(rank + offset + k)
+        torch.cuda.synchronize()
+        dist.barrier()
+        calls = []
+        if j:
+            board.start()
+        for tensor in work:
+            a = ns()
+            dist.all_reduce(tensor.grad, group=pipe.local)
+            torch.cuda.synchronize()
+            mid = ns()
+            q = exchange_gradients(pipe, [tensor], leaders)
+            torch.cuda.synchronize()
+            end = ns()
+            calls.append(dict(start=a, local_end=mid, end=end, **q))
+        if j:
+            meter = board.stop()
+        for k, (tensor, call) in enumerate(zip(work, calls, strict=True)):
+            want = sum(range(16)) + 16 * (offset + k)
+            assert bool(tensor.grad.eq(want).all())
+            call.update(verified_sum=want, elements=tensor.numel())
+        if j:
+            results.append(
+                dict(
+                    meter,
+                    calls=calls,
+                    local_ns=sum(x["local_end"] - x["start"] for x in calls),
+                    tcp_ns=sum(x["end"] - x["local_end"] for x in calls),
+                )
+            )
+        touch()
+    return results
+
+
 def dp_trial(item, pipe, rank, device, board):
+    if "calls_per_window" in item:
+        return grouped_dp(item, pipe, rank, device, board)
+
     from mesh58 import exchange_gradients
 
     leaders = list(range(pipe.base, pipe.base + 8))

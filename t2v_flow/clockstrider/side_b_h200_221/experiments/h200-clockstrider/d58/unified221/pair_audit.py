@@ -89,28 +89,82 @@ def residuals(values):
     return pairs
 
 
+def grouped_checks(item, records):
+    from unified221.pair_contract import CALLS
+
+    assert item["mib"] == 64 and item["calls_per_window"] == CALLS
+    assert item["repeats"] == 3 and item["channels"] == 4
+    assert [p["rank"] for p in records] == list(range(16))
+    size = item["bytes_per_direction"]
+    for p in records:
+        for j, r in enumerate(p["lanes"]):
+            assert len(r["calls"]) == CALLS and r["ns"] == r["b"] - r["a"]
+            prev = r["a"]
+            local = tcp = 0
+            for k, c in enumerate(r["calls"]):
+                assert prev <= c["start"] < c["local_end"] < c["end"] <= r["b"]
+                assert c["elements"] * 2 == c["bytes_per_direction"] == size
+                assert c["verified_sum"] == sum(range(16)) + 16 * (1 + j * CALLS + k)
+                assert c["channels"] == 4 and c["buckets"] == 1 and c["leader"]
+                assert c["tx"] == c["rx"] == size // 8
+                local += c["local_end"] - c["start"]
+                tcp += c["end"] - c["local_end"]
+                prev = c["end"]
+            assert local == r["local_ns"] and tcp == r["tcp_ns"]
+            assert r["ns"] >= local + tcp > 0 and min(r["mj"], r["n"]) > 0
+
+
 def dp(item, records):
     size = item["mib"] * 2**20
     assert size == item["bytes_per_direction"]
     assert all(len(p["lanes"]) == 3 for p in records)
-    for p in records:
-        for r in p["lanes"]:
-            assert r["tx"] == r["rx"] == size // 8 and r["bytes_per_direction"] == size
-            assert r["channels"] == 4 and r["buckets"] == 1
-            assert (
-                r["ns"] >= r["local_ns"] + r["tcp_ns"] > 0 and min(r["mj"], r["n"]) > 0
-            )
+    count = item.get("calls_per_window", 1)
+    if "calls_per_window" in item:
+        grouped_checks(item, records)
+    else:
+        for p in records:
+            for r in p["lanes"]:
+                assert (
+                    r["tx"] == r["rx"] == size // 8 and r["bytes_per_direction"] == size
+                )
+                assert r["channels"] == 4 and r["buckets"] == 1
+                assert (
+                    r["ns"] >= r["local_ns"] + r["tcp_ns"] > 0
+                    and min(r["mj"], r["n"]) > 0
+                )
     batches = list(zip(*(p["lanes"] for p in records), strict=True))
 
     def mean(field):
-        return sum(max(lane[field] for lane in batch) for batch in batches) / 3 / 1e6
+        return (
+            sum(max(lane[field] for lane in batch) for batch in batches)
+            / (3 * count)
+            / 1e6
+        )
 
+    detail = {}
+    if count > 1:
+        # Only the whole window has energy. Per-call durations are independent
+        # local intervals and are not summed to estimate a makespan.
+        detail["calls_per_window"] = count
+        detail["windows"] = [
+            dict(
+                ns=max(r["ns"] for r in batch),
+                mj=sum(r["mj"] for r in batch),
+                directed_bytes=count * size,
+                call_max_ns=[
+                    max(r["calls"][k]["end"] - r["calls"][k]["start"] for r in batch)
+                    for k in range(count)
+                ],
+            )
+            for batch in batches
+        ]
     return dict(
         mib=item["mib"],
+        **detail,
         ms=mean("ns"),
         local_ms=mean("local_ns"),
         tcp_ms=mean("tcp_ns"),
-        total_j=sum(r["mj"] for b in batches for r in b) / 3000,
+        total_j=sum(r["mj"] for b in batches for r in b) / (3000 * count),
     )
 
 
@@ -165,7 +219,9 @@ def audit(folder):
     assert committed(path) == receipt["plan_sha256"]
     spec = read(path)
     wire = base_dir() / "raw" / spec["wire_probe"]
-    assert workers(wire) == enroll and spec == declaration(wire)
+    assert workers(wire) == enroll and spec == declaration(
+        wire, grouped="batch_protocol" in spec
+    )
     src = folder / "a" / EXP
     assert not any(read(src / "shm-after.json"))
     result = read(src / "result.json")

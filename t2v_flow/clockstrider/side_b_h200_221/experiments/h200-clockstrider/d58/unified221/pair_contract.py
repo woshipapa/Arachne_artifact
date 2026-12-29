@@ -2,7 +2,6 @@
 
 from math import ceil
 from pathlib import Path
-import sys
 
 from register import VIDEO, pure, read, write
 from plan58 import base_dir, committed, check_list, seal
@@ -14,6 +13,8 @@ LOCAL = (1, 2, 3, 4, 6, 8)
 SPLIT = (2, 3, 4, 6, 8, 12, 16)
 FOLDER = "pair2-operators"
 PROTOCOL = "PAIR-2-OPS.md"
+BATCH_PROTOCOL = "PAIR-2-OPS-GRADIENT-8.md"
+CALLS = 8
 
 
 def groups():
@@ -47,7 +48,7 @@ def direction(gang):
     )
 
 
-def schedule():
+def schedule(*, grouped=False):
     # Repeats for high-throughput NVLink groups keep meter deltas identifiable.
     out = []
     for gang in groups():
@@ -71,6 +72,9 @@ def schedule():
                 bytes_per_direction=size * 2**20,
             )
         )
+    if grouped:
+        assert out[-2]["mib"] == 64
+        out[-2]["calls_per_window"] = CALLS
     out.append(dict(op="handoff", shape=[1, 13, 352, 656], repeats=8))
     for target in (0, 900, 900, 0, 900, 0, 0, 900):
         out.append(dict(op="barrier", target=target, ns=2000000000))
@@ -81,7 +85,11 @@ def validate(p):
     assert p["kind"] == "pair-layers" and p["world"] == 16
     assert p["unified"] == VERSION and p["partner"] == 2
     assert p["shape"] == SHAPE and p["model"] == MODEL
-    assert p["rows"] == schedule() and p["clocks"] == [0, 1500, 900]
+    grouped = "batch_protocol" in p
+    if grouped:
+        ref = p["batch_protocol"]
+        assert len(ref) == 64 and int(ref, 16) > 0
+    assert p["rows"] == schedule(grouped=grouped) and p["clocks"] == [0, 1500, 900]
     assert p["channels"] in (0, 4, 8, 16) and p["medium"] == "Gloo/TCP"
     assert p["transport"] == dict(
         lookahead=2,
@@ -95,7 +103,7 @@ def validate(p):
         assert len(p[k]) == 64 and int(p[k], 16) > 0
 
 
-def declaration(raw):
+def declaration(raw, *, grouped=False):
     from unified221.network import reconstruct
 
     ref = reconstruct(raw)
@@ -117,17 +125,19 @@ def declaration(raw):
         medium=ref["video"]["medium"],
         shape=SHAPE,
         model=MODEL,
-        rows=schedule(),
+        rows=schedule(grouped=grouped),
         transport=read(base / "handoff/broker16.json")["transport"],
     )
+    if grouped:
+        result["batch_protocol"] = committed(base / BATCH_PROTOCOL)
     assert ref["flex"]["channels"] == 4
     validate(result)
     return result
 
 
-def generate(raw, folder):
+def generate(raw, folder, *, grouped=False):
     assert folder.resolve().parent == base_dir() / FOLDER
-    result = declaration(raw)
+    result = declaration(raw, grouped=grouped)
     folder.mkdir(exist_ok=False, parents=True)
     write(folder / "plan.json", result)
     seal(folder)
@@ -135,4 +145,11 @@ def generate(raw, folder):
 
 
 if __name__ == "__main__":
-    generate(*map(Path, sys.argv[1:]))
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("probe", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--group-64", action="store_true")
+    args = parser.parse_args()
+    generate(args.probe, args.destination, grouped=args.group_64)
