@@ -22,7 +22,7 @@ def preflight(data):
     groups = Counter()
     total = Counter()
     idle = data["provenance"]["idle_w"]
-    fb = Feedback(world, idle)
+    fb = Feedback.for_plan(data)
     wait = data["provenance"]["wait_w"]
     assert data["source_inputs"] == digest([r["source"] for r in data["records"]])
     for i, (record, arms) in enumerate(zip(data["records"], orders, strict=True)):
@@ -118,6 +118,9 @@ def sealed(path):
     from unified221 import PIN
     from unified221.revision import DEEP, record
 
+    from unified221.calibration import verify_plan, extended
+
+    verify_plan(data)
     proof = data["provenance"]
     if data["pins"] == DEEP:
         assert data["chronology"]["revision"] == record(base_dir(), proof["pilot"])
@@ -130,7 +133,10 @@ def sealed(path):
         assert reg["inputs"] == data["chronology"]["documents"]
         assert reg["chronology"]["inputs"][data["domain"]] == data["source_inputs"]
         assert reg["chronology"]["registration"] == proof["registration"]
-        assert proof["grids"] == committed(base_dir() / "unified-flex-reg-1/SHA256SUMS")
+        if not extended(data):
+            assert proof["grids"] == committed(
+                base_dir() / "unified-flex-reg-1/SHA256SUMS"
+            )
         from primes58 import binding
 
         assert data["chronology"]["shape_init"] == binding(data)

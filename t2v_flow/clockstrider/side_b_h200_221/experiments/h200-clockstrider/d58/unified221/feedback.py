@@ -57,7 +57,22 @@ def phase_rows(tasks, rows):
 
 
 class Feedback:
+    @classmethod
+    def for_plan(cls, plan):
+        from dataclasses import replace
+        from unified221.edge import trial_timing
+
+        controller = cls(plan["world"], plan["provenance"]["idle_w"])
+        timing = trial_timing(plan)
+        if timing:
+            controller.policy.dev = replace(
+                controller.policy.dev, restore_lead_ms=timing["restore_lead_ms"]
+            )
+            controller.min_park = timing["min_lock_phase_ms"]
+        return controller
+
     def __init__(self, world, idle_w):
+        self.min_park = 0.0
         self.world = world
         self.idle = idle_w
         self.policy = ArachneUnifiedPolicy(

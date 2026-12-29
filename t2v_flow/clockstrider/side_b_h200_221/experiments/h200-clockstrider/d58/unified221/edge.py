@@ -10,7 +10,18 @@ def enabled(plan):
     if binding is None:
         return False
     assert binding["mode"] == MODE and plan["kind"] == "video"
+    if "direct" in plan:
+        assert binding.get("restore_lead_ms") == 120.0
+        assert binding.get("min_lock_phase_ms") == 500.0
+    else:
+        assert "restore_lead_ms" not in binding and "min_lock_phase_ms" not in binding
     return True
+
+
+def trial_timing(plan):
+    if enabled(plan) and "direct" in plan:
+        return {"restore_lead_ms": 120.0, "min_lock_phase_ms": 500.0}
+    return {}
 
 
 class Boundary:
@@ -109,3 +120,18 @@ def inspect(rank, points):
         ).items():
             assert mark.setdefault(name, value) == value
     return faults
+
+
+def verify_park(record):
+    """Recompute the separate protection on short waits from measured commands."""
+    from math import isclose
+
+    assert record["park"] and record["restore_lead_ms"] == 120.0
+    assert record["min_lock_phase_ms"] == 500.0
+    restore = record["predicted_wait_ms"] * 0.90 - 120.0
+    assert isclose(restore, record["restore_after_ms"], abs_tol=1e-6)
+    assert isclose(restore - 30.0, record["effective_park_ms"], abs_tol=1e-6)
+    assert record["effective_park_ms"] >= 500.0
+    assert record["deadline_ns"] == record["start_ns"] + int(
+        record["restore_after_ms"] / 1000 * 1e9
+    )

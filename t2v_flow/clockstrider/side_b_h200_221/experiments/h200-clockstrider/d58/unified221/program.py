@@ -14,6 +14,7 @@ class Program:
         self.enabled = enabled
         self.policy = feedback.policy
         self.wait_w = wait_w
+        self.min_park = getattr(feedback, "min_park", 0.0)
         self.rank = rank
         self.tail_enabled = tail
         self.local = [i for i, t in enumerate(tasks) if rank in t["gpus"]]
@@ -109,7 +110,7 @@ class Program:
             duration, costs = self.tail_bound(dt)
             if flex:
                 forecast = core.noncritical_barrier_park_plan(
-                    profile=DEVICE,
+                    profile=self.policy.dev,
                     predicted_wait_ms=duration,
                     wait_power_w=self.wait_w,
                     n_gpus=1,
@@ -123,6 +124,13 @@ class Program:
                     wait_power_w=self.wait_w,
                     n_gpus=1,
                 )
+        if self.min_park:
+            forecast.update(
+                restore_lead_ms=self.policy.dev.restore_lead_ms,
+                min_lock_phase_ms=self.min_park,
+            )
+            if forecast["park"] and forecast["effective_park_ms"] < self.min_park:
+                forecast.update(park=False, reason="remaining_below_settle")
         if forecast["park"] and forecast["net_saved_j"] <= forecast["switch_j"]:
             forecast.update(park=False, reason="incremental_margin")
         forecast.update(predicted_wait_ms=duration, wait_w=self.wait_w, elapsed_ms=dt)

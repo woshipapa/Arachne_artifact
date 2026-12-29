@@ -71,6 +71,30 @@ Fitting uses SciPy NNLS and NumPy.
 
 The video-only package binds the unused language field by digest and rejects language execution.
 
+## Direct clock and two-host calibration
+
+The optional supplement measures 1050 and 900 MHz against their own
+training-only Boost pairs. Droop can disable an individual rung.
+Unmodified native planning is isolated from these data. The original
+grids and the first-copy experiment have distinct bindings and verdicts.
+
+The paired control uses the independently measured transport route.
+For local and mixed Ulysses operators it audits each forward, recompute,
+backward, blocking BF16 gradient copy and actual peer bytes. It also tests
+latent identity, pinned-memory reuse, 64 and 1024 MiB gradient reduction
+and balanced 900 MHz barrier power. Single-node widths use the measured
+increment over the two local nodes, while widths larger than one node use
+their own training residual. All three checks on clock timing, gradient
+participation and actual frequency samples are independent of predictions.
+
+The standalone recovery trial requires an immutable parent and checks
+terminal clock coverage. It separately records the 120 ms deadline and a
+500 ms effective parking minimum. Existing application packages retain
+their own original settings. For an optional 16-process CPU check, set
+GLOO_SOCKET_IFNAME to the loopback interface and run unified221/tests/probe_ops.py
+from the same directory and environment as the synthetic test suite.
+Site-specific tests, machine enrollment and measurements stay outside this package.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.

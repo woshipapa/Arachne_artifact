@@ -112,7 +112,12 @@ def evidence(rows, tasks, targets, fb, plan, arm, enabled):
         for e in r["parking"]:
             if e["park"]:
                 assert e["park_mhz"] == 900 and e["net_saved_j"] > e["switch_j"]
-                assert e["predicted_wait_ms"] - e["restore_after_ms"] >= 80 - 1e-6
+                if fb.min_park:
+                    from unified221.edge import verify_park
+
+                    verify_park(e)
+                else:
+                    assert e["predicted_wait_ms"] - e["restore_after_ms"] >= 80 - 1e-6
         for cmd in r["writes"]:
             if cmd["phase"].startswith("upshift-"):
                 i = int(cmd["phase"].split("-")[1])
@@ -132,9 +137,7 @@ def replay_rows(plan, progress_rows, streams, ranklog):
     arms = plan["arms"]
     assert control(plan["records"]) == plan["control"]
     history = {k: {} for k in arms}
-    controllers = {
-        k: Feedback(plan["world"], plan["provenance"]["idle_w"]) for k in arms
-    }
+    controllers = {k: Feedback.for_plan(plan) for k in arms}
     measured = []
     diagnostics = []
     times = []

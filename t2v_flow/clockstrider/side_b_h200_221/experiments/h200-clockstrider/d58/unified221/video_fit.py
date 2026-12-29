@@ -14,6 +14,7 @@ from site58 import workers, layout
 from unified221 import VERSION
 from unified221.registry import DEVICE, widths
 from unified221.physics import profile, slope
+from unified221.calibration import check_source, extended, DIRECT
 
 
 def validated(folder):
@@ -23,9 +24,13 @@ def validated(folder):
     assert receipt["process_pass"]
     source = root() / receipt["plan"]
     assert committed(source) == receipt["plan_sha256"]
-    assert source.parent == base_dir() / "unified-reg-1"
     check_list(source.parent)
     spec = read(source)
+    check_source(source, spec)
+    if extended(spec):
+        from pilot_audit import audit
+
+        assert not audit(folder)["flagged"], "quarantine pilot with clock queue delay"
     assert spec["kind"] == "video-pilot" and spec["unified"] == VERSION
     assert spec["menu"] == [[sp, 1] for sp in widths(spec["world"], spec["model"])]
     assert len(workers(folder)) == spec["world"]
@@ -69,6 +74,7 @@ def validated(folder):
         dict(
             pilot=folder.name,
             manifest=manifest,
+            grids=committed(source.parent / "SHA256SUMS"),
             pilot_code=receipt["code"],
             sites=list(layout(receipt)),
             idle_w=math.fsum(idle) / len(idle),
@@ -117,13 +123,23 @@ class VideoPhysics:
         for op in ("VAE", "DIT"):
             rows = {k: v for k, v in self.boost.items() if k[4] == op}
             assert len(rows) == len(spec["menu"]) + 2
-            (locked,) = [k for k in train if k[4] == op and k[-1]]
+            targets = (spec["roles"]["locked_low_" + op.lower()],)
+            if extended(spec):
+                targets += DIRECT
+            keys = [k for k in train if k[4] == op and k[-1]]
+            assert sorted(k[-1] for k in keys) == sorted(targets)
+            (locked,) = [k for k in keys if k[-1] == targets[0]]
+            assert all(k[:-1] == locked[:-1] for k in keys)
             high = locked[:-1] + (0,)
             assert (
                 high in rows and locked[-1] == spec["roles"]["locked_low_" + op.lower()]
             )
             self.model[op] = fit_service(rows, op, spec)
-            self.slopes[op] = slope(rows[high], train[locked])
+            pairs = {k[-1]: slope(rows[high], train[k]) for k in keys}
+            self.slopes[op] = {
+                f: [pairs[f]] if f in pairs else [pairs[locked[-1]]]
+                for f in DEVICE.rungs[1:]
+            }
             errors = []
             for out, obs in rows.items():
                 loo = fit_service({k: v for k, v in rows.items() if k != out}, op, spec)
@@ -140,7 +156,8 @@ class VideoPhysics:
             self.folds[op] = median(x["relative"] for x in errors)
             self.audit[op] = dict(
                 locked=locked,
-                transfer=self.slopes[op],
+                transfer=pairs[locked[-1]],
+                **(dict(direct=pairs) if extended(spec) else {}),
                 loo=errors,
                 reserve=self.folds[op],
                 anchors=[dict(key=k, **v) for k, v in train.items() if k[4] == op],
@@ -172,7 +189,25 @@ class VideoPhysics:
         if op == "DIT":
             if sp > 1:
                 comm = t * close["a2a_ms"] / close["ms"]
-            if sp > 8 or left is not None:
+            if "pair2" in self.spec and (sp > 8 or left is not None):
+                from unified221.pair_prices import charge
+
+                orig = t
+                if sp > 8:
+                    # Wide anchors already include inter-site time. Estimate the
+                    # local A2A component from a node-local observation only.
+                    local = [
+                        (a, b)
+                        for a, b in self.boost.items()
+                        if a[4] == "DIT" and 1 < a[7] <= 8
+                    ]
+                    nearest = min(
+                        local, key=lambda x: (abs(sp - x[0][7]), distance(x))
+                    )[1]
+                    comm = orig * nearest["a2a_ms"] / nearest["ms"]
+                t, e = charge((t, e), self.spec["link"], model.link, k, left)
+                comm += t - orig
+            elif sp > 8 or left is not None:
                 orig = t
                 t, e = link58.apply((t, e), model.link, k, left)
                 if sp <= 8:
@@ -192,7 +227,7 @@ class VideoPhysics:
             comm,
             close["sm_mhz"],
             self.folds[op],
-            {f: [self.slopes[op]] for f in DEVICE.rungs[1:]},
+            self.slopes[op],
         )
 
         anchor = self.boost.get(k)

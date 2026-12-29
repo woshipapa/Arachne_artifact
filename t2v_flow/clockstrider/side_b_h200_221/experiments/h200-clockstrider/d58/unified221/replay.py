@@ -139,7 +139,7 @@ def replay(plan, rank, device, gather, group, board, clock, log):
     history = {a: {} for a in arms}
     is_flex = plan["kind"] == "flex"
     wait = plan["provenance"]["wait_w"]
-    streams = {a: Feedback(plan["world"], plan["provenance"]["idle_w"]) for a in arms}
+    streams = {a: Feedback.for_plan(plan) for a in arms}
     allrows = []
     with ExitStack() as stack:
         engine = instantiate(plan, rank, device, group, gather)

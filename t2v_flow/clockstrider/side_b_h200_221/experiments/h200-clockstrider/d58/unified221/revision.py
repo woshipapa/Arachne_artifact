@@ -72,7 +72,10 @@ def check_application(plan):
     assert rev["lock"] == {k: ("8cb73cf7ba8a50b014d4f24730c20a8792579936b99249adc3d23d2fd76c7b81" if k == "flexsp_comm_barrier_r123.py" else filehash(Path(__file__).parent / k)) for k in LOCK}
     assert rev["uniform"] == dict(margin=1.12, alpha=0.80)
     assert rev["vae"] == "VAERegimeModelR120"
-    legal = CLOCKS if plan["kind"] == "flex" else DEVICE.rungs
+    from unified221.calibration import extended, LANGUAGE
+
+    clocks = LANGUAGE if extended(plan) else CLOCKS
+    legal = clocks if plan["kind"] == "flex" else DEVICE.rungs
     assert tuple(plan["clocks"]) == tuple(legal)
     uniform = plan["scheme"] == "megatron"
     for rec in plan["records"]:

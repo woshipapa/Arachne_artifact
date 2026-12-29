@@ -20,7 +20,13 @@ def link_receipt(folder):
     )
     assert ref["medium"] in ("Gloo/TCP", "IB")
     assert ref["MiB_s"] > 0 and ref["wait_w"] > 0 and ref["channels"] in (0, 4, 8, 16)
-    return dict(ref, manifest=committed(manifest / "SHA256SUMS"))
+    enriched = dict(ref, manifest=committed(manifest / "SHA256SUMS"))
+    spec = read(root() / read(folder / "receipt.json")["plan"])
+    if "direct" in spec:
+        from unified221.pair_prices import enrich
+
+        enriched = enrich(spec, folder, enriched)
+    return enriched
 
 
 def probe(plan, rank, device, gather, group, board, clock, log):

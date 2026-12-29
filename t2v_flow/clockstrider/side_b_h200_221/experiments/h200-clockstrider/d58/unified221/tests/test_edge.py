@@ -105,3 +105,73 @@ def test_trial_never_rewrites_its_parent():
     assert b["chronology"].pop("release_edge")["mode"] == MODE and a == b
     with pytest.raises(AssertionError):
         variant(dict(a, world=16), "sha0", "sha1", "sha2")
+
+
+def test_direct_edge_pinned_time_does_not_mutate_original():
+    from unified221.edge_trial import DIRECT_TRIAL
+    from unified221.feedback import Feedback
+    from unified221.registry import DEVICE
+    from unified221.calibration import TAG
+    from unified221.program import Program
+    from time import monotonic_ns
+
+    parent = dict(
+        kind="video",
+        world=8,
+        model="wan21_1_3b",
+        domain="360p",
+        scheme="five",
+        direct=dict(version=TAG, parent="a" * 64, protocol="b" * 64, mhz=[1050, 900]),
+        provenance=dict(pilot="c123dw360", idle_w=80.0),
+        chronology={},
+    )
+    trial = variant(parent, "record", "original", "sha", DIRECT_TRIAL)
+    assert not enabled(parent) and enabled(trial)
+    ctrl = Feedback.for_plan(trial)
+    assert ctrl.policy.dev.restore_lead_ms == 120.0
+    assert (
+        DEVICE.restore_lead_ms
+        == Feedback.for_plan(parent).policy.dev.restore_lead_ms
+        == 80.0
+    )
+
+    class Probe:
+        def park(self, f, l):
+            return f
+
+        def quiescent(self):
+            return True
+
+    pr = Program([], [], 0, ctrl, 250.0, True)
+    for dt in (700, 1000):
+        pr.tail_bound = lambda *a: (dt, {})
+        res = pr.park(Probe(), "dp", monotonic_ns(), flex=True)
+        assert res["park"] == (dt == 1000)
+        assert res["effective_park_ms"] == dt * 0.90 - 120 - 30
+        assert res["restore_after_ms"] == 0.9 * dt - 120
+    trial["chronology"]["release_edge"]["restore_lead_ms"] = 80.0
+    with pytest.raises(AssertionError):
+        Feedback.for_plan(trial)
+
+
+def test_short_park_and_forged_deadline_rejected():
+    from unified221.edge import verify_park
+
+    p = dict(
+        park=True,
+        restore_lead_ms=120.0,
+        min_lock_phase_ms=500.0,
+        predicted_wait_ms=1000.0,
+        restore_after_ms=780.0,
+        effective_park_ms=750.0,
+        start_ns=1000,
+        deadline_ns=780001000,
+    )
+    verify_park(p)
+    for name, v in (
+        ("restore_lead_ms", 80.0),
+        ("effective_park_ms", 400.0),
+        ("deadline_ns", 780001001),
+    ):
+        with pytest.raises(AssertionError):
+            verify_park(dict(p, **{name: v}))

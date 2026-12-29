@@ -84,6 +84,8 @@ def package(kind, spec, domain, records, provenance, model_fit, uniform=False):
             plans=committed(base / "unified-reg-1/SHA256SUMS"),
         ),
     )
+    if "direct" in spec:
+        plan["direct"] = spec["direct"]
     if uniform:
         plan["uniform"] = config["layouts"][key]
         assert not plan["control"]["changed"]
@@ -146,6 +148,10 @@ def build_video(folder, dest, workers):
         from unified221.network import link_receipt
 
         prov["link"] = link_receipt(folder)
+        if "pair2" in spec:
+            from unified221.pair_prices import measured_wait
+
+            measured_wait(prov, prov["link"])
         spec["link"] = prov["link"]
     train = video_fit.training(spec, raw)
     del raw

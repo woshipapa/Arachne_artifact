@@ -220,6 +220,10 @@ def pilot(plan, rank, device, gather, group, board, clock, log):
         gang = tuple(range(w))
         if w > 1:
             groups[gang] = group(gang)
+    if "pair2" in plan:
+        from unified221.pair_prices import install
+
+        install(plan, groups, rank, device, gather, group)
     net = Video(plan, rank, device, groups)
     admit(net, plan["largest"], gather, rank)
     rows = []
