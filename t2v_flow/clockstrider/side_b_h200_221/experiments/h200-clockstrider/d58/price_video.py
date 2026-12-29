@@ -12,7 +12,6 @@ import os
 import ast
 import tempfile
 
-from clockstrider.roofline_sparse_planner import relative_nnls
 from register import VIDEO, FRAMES, ARA, pure, git, CLOCKS, filehash
 from plan58 import digest_file
 import link58
@@ -123,6 +122,8 @@ class Boost:
             self.fn = reference().Encoder({k: dict(steady=v) for k, v in train.items()})
             self.audit = self.fn.points
         else:
+            from clockstrider.roofline_sparse_planner import relative_nnls
+
             remote = {k: v for k, v in train.items() if k[7] > 8}
             train = {k: v for k, v in train.items() if k[7] <= 8}
             x = [features(k) for k in train]

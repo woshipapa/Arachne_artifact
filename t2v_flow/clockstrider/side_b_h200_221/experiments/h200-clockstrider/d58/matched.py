@@ -11,17 +11,24 @@ from pilot import clock_summary
 from register import micros, VIDEO, pure
 
 
-def build_device(model, dev, groups, offload=False):
+def build_device(model, dev, groups, offload=False, *, count=False):
     import arachne_d46_models as models
 
     # Choose ATC47's H100 definition for Hopper on BOTH widths. The branch on
     # world in that source otherwise imports the private RTX implementation.
+    world = int(os.environ["WORLD_SIZE"])
+    if count:
+        from unified221.gradient import counted_builder
+
+        build, traffic = counted_builder(models, world)
+    else:
+        build = builder(models, world)
     with torch.device(dev):
-        vae, mod, dit, shape = builder(models, int(os.environ["WORLD_SIZE"]))(
-            model, 8, dev, groups, offload
-        )
+        vae, mod, dit, shape = build(model, 8, dev, groups, offload)
     assert shape == VIDEO[model]
     helpers = inspect.getclosurevars(dit).nonlocals
+    if count:
+        helpers["traffic"] = traffic
     return vae, mod, helpers
 
 

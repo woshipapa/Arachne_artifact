@@ -88,7 +88,15 @@ def run():
         stack.callback(board.close)
         from clock_segments import single_slot
 
-        if single_slot(plan):
+        if "unified" in plan and plan["kind"] in ("video", "flex"):
+            from unified221.clock import MeteredClock
+
+            from unified221.registry import DEVICE
+
+            supported = set(nv.nvmlDeviceGetSupportedGraphicsClocks(handle, 3201))
+            assert all(t in supported for t in (*DEVICE.rungs[1:], DEVICE.park_mhz))
+            clock = MeteredClock(handle, nv)
+        elif single_slot(plan):
             from latest58 import LatestClock
 
             clock = LatestClock(handle, nv, rank)
@@ -126,7 +134,9 @@ def run():
         if local == 0:
             write("clock-probe.json", checks)
         assert all(max(x["after"]) > 1500 and 1500 in x["at"] for x in checks), checks
-        if plan["kind"] == "matched":
+        if "unified" in plan and plan["kind"] in ("video", "flex"):
+            from unified221.replay import replay as worker
+        elif plan["kind"] == "matched":
             from matched import run_matched as worker
         elif plan["kind"] == "flexpilot":
             from flex58 import pilot as worker

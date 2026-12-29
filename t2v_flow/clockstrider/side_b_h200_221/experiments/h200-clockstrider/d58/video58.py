@@ -41,8 +41,15 @@ class Video:
         self.offload = plan["acts"] == "save_on_cpu"
         assert self.offload or plan["acts"] == "resident"
         self.vae, self.mod, helpers = build_device(
-            self.model, device, groups, self.offload
+            self.model, device, groups, self.offload, count="unified" in plan
         )
+        self.grads = None
+        if "unified" in plan:
+            from unified221.gradient import HostGrads
+
+            self.grads = HostGrads(self.mod)
+            self.traffic = helpers["traffic"]
+            self.micro_log = []
         self.comm = helpers["_CommStats"]
         self.context = helpers["_sp_ctx"]
         self.depth, self.heads, dim = VIDEO[self.model]
@@ -80,6 +87,9 @@ class Video:
         self.vae.dt.register_forward_pre_hook(dt)
 
     def clear(self):
+        if self.grads is not None:
+            self.grads.start()
+            self.micro_log.clear()
         self.mod.zero_grad(set_to_none=True)
         self.comm.reset()
 
@@ -135,6 +145,9 @@ class Video:
         z = self.ref.latent_tokens(latents, work, self.rank, self.projection)
         assert z.size(1) == math.ceil(tokens(work["shape"]) / len(ranks))
         prev = list(self.visits)
+        if self.grads is not None:
+            wire = self.traffic.snapshot()
+            a2a = self.comm.a2a_ms
         # Use a common per-device RNG seed for the text conditioning on each gang.
         with torch.cuda.device(self.dev):
             torch.cuda.manual_seed(seed)
@@ -142,6 +155,11 @@ class Video:
         assert (
             z.grad is not None and z.grad.shape == z.shape and z.grad.dtype == z.dtype
         )
+        if self.grads is not None:
+            receipt = self.grads.flush()
+            receipt.update(self.traffic.delta(wire, len(ranks), self.depth))
+            receipt["a2a_ms"] = self.comm.a2a_ms - a2a
+            self.micro_log.append(receipt)
         if self.plan["kind"] == "hy-flash-check":
             # Bounded scratch only in the independent maximum-shape diagnostic.
             peak = 0.0
@@ -161,7 +179,7 @@ def admit(net, shape, gather, rank):
     touch()
     torch.cuda.reset_peak_memory_stats()
     dist.barrier()
-    err = None
+    err = gradient = None
     if rank == 0:
         try:
             net.clear()
@@ -170,6 +188,8 @@ def admit(net, shape, gather, rank):
             net.dit(task(shape, 0, [0], "DIT"), latent, 204)
             torch.cuda.synchronize()
             assert bool(torch.isfinite(latent).all())
+            if net.grads is not None:
+                gradient = net.grads.admission()
             net.clear()
         except torch.cuda.OutOfMemoryError as exc:
             err = str(exc)
@@ -177,6 +197,7 @@ def admit(net, shape, gather, rank):
         dict(
             rank=rank,
             error=err,
+            **({"gradient": gradient} if net.grads is not None else {}),
             peak=torch.cuda.max_memory_allocated(),
             reserved=torch.cuda.max_memory_reserved(),
             free=torch.cuda.mem_get_info()[0],
@@ -218,6 +239,9 @@ def pilot(plan, rank, device, gather, group, board, clock, log):
                 net.encode(vae, 367)
             else:
                 net.mod.zero_grad(set_to_none=True)
+                if net.grads is not None:
+                    # A pilot point prices one independent DiT task.
+                    net.grads.start()
                 start, mid, end = (
                     torch.cuda.Event(enable_timing=True) for _ in range(3)
                 )
@@ -255,6 +279,13 @@ def pilot(plan, rank, device, gather, group, board, clock, log):
             )
             assert all(len(portions[r]) == row["count"] for r in gang)
             row["cuda_parts_ms"] = portions
+            if net.grads is not None:
+                receipts = gather(net.micro_log[2:])
+                assert all(
+                    len(d) == (row["count"] if k in gang else 0)
+                    for k, d in enumerate(receipts)
+                )
+                row["backward"] = receipts
             fw, bw = map(math.fsum, zip(*(part for r in gang for part in portions[r])))
             assert min(fw, bw) > 0
             row["forward_fraction"] = fw / (fw + bw)

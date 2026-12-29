@@ -53,7 +53,8 @@ def all_rows(plan, fn=None):
         shapes = set()
         arms = {}
         for arm in plan["arms"]:
-            path = r["base" if arm in ("Base", "L2-only") else "l1"]
+            original = arm in ("Base", "L2-only", "Megatron_Boost", "Megatron_L2_DVFS")
+            path = r["base" if original else "l1"]
             group = []
             for t in path["tasks"]:
                 lengths = [r["source"]["lengths"][i] for i in t["slots"]]
@@ -92,7 +93,7 @@ def binding(plan):
     return dict(
         protocol="R72",
         source=SOURCES,
-        after=50,
+        after=20 if plan.get("scheme") == "megatron" else 50,
         total=len(shapes),
         digest=digest(shapes),
         rank_counts=[sum(r in g for w, s, g in shapes) for r in range(plan["world"])],
@@ -107,7 +108,7 @@ def coverage(plan, records):
     assert len(full) == spec["total"]
     for r, x in enumerate(records):
         assert x["rank"] == r
-        assert x["n_before"] == x["n_after"] == 50
+        assert x["n_before"] == x["n_after"] == spec["after"]
         assert x["end_ns"] > x["start_ns"] and x["delta_mj"] >= 0
         expected = [(w, s, g) for w, s, g in full if r in g]
         assert x["layer_visits"] == 2 * len(expected) > 0
@@ -130,7 +131,12 @@ def run(plan, engine, rank, clock, board, gather):
     rows = all_rows(plan, prime_shapes)
     n = board.index
     net = engine.net
-    assert n == 50 and not board.current and not clock.requested and not clock.all
+    assert (
+        n == binding(plan)["after"]
+        and not board.current
+        and not clock.requested
+        and not clock.all
+    )
     assert not net.timer.enabled and binding(plan) == plan["chronology"]["shape_init"]
     prior = list(net.visits)
     device = engine.dev
@@ -195,13 +201,14 @@ def audit(plan, paths):
     proof = read(paths[0] / "shape-init.json")
     assert all(read(p / "shape-init.json") == proof for p in paths)
     full = coverage(plan, proof)
+    after = binding(plan)["after"]
     for r, rec in enumerate(proof):
         with gzip.open(paths[r // 8] / f"telemetry-{r:02d}.jsonl.gz") as f:
-            for _ in range(49):
+            for _ in range(after - 1):
                 next(f)
             prev = json.loads(next(f))
             curr = json.loads(next(f))
-        assert (prev["i"], curr["i"]) == (49, 50)
+        assert (prev["i"], curr["i"]) == (after - 1, after)
         assert prev["post"] <= rec["start_ns"] < rec["end_ns"] <= curr["pre"]
         assert rec["delta_mj"] <= curr["e0"] - prev["e1"]
     return dict(

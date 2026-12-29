@@ -23,6 +23,17 @@ Only video plans explicitly bound to `dit-terminal-quarter-v1` use this diagnost
 
 The CPU cases in `terminal/test_dispatch.py` and `terminal/test_checkpoint.py` exercise races and check gradient preservation during checkpoint recomputation. They perform no hardware measurement.
 
+## H200 R122 and R123 review
+
+The opt-in path in `run.py` dispatches a version-bound plan to `unified221/replay.py`. The integration uses the portable sources from `7aaf58753167d33da3260743e03b78876ccbf9d4`. The original default dispatch remains available for historical replays. The current policy follows two levels. L1 plans placements. L2 executes static clocks and its full variant also uses feedback from earlier measured windows of the same arm. Input order follows a rotating forward/reverse square for five arms and ABBA/BAAB pairs for the uniform two-arm comparison.
+
+* `unified221/steps.py` is the shared execution path. Video measurements count attention collectives and the full blocking BF16 gradient transfer to the CPU. All arms share the broker, latent handoff, admission and gradient paths. `unified221/topology.py` expands two-host splits only in the optimized search and preserves the original baseline scheduler. The measured physical rank assignment is a bijection.
+* `unified221/physics.py`, `decision.py` and `feedback.py` separate SM compute and communication and charge the switching energy and both switching intervals. The controller distinguishes a physical phase from a placement. `program.py` checks local remaining dependencies before considering a park. A phase without known support contributes zero to the lower bound. `clock.py` uses one writer and a persistent timer per device. `receipt.py` retains the original integer endpoints and separates planned targets, hardware operations, inherited holds, queue delays and observations.
+* Run the included synthetic CPU tests with Python 3.11, PyTorch, NumPy and pytest. Change directory to `experiments/h200-clockstrider/d58`, set `PYTHONPATH=.:..` and run `python -B -m pytest -p no:cacheprovider -q unified221/tests test_primes58.py`. DiT fitting requires the exact upstream numerical solver identified in `UPSTREAM.tsv`. Tests that require site receipts or registered inputs are evaluated in the experiment repository. They are excluded from this distribution.
+* The operator supplies the complete sealed plan, preflight records and runtime dependencies. This distribution excludes private workload inputs, raw measurements, machine identity and launch infrastructure.
+
+This directory includes only the video controller dependencies. The optional language controller is loaded solely by the language path in its own repository.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.
