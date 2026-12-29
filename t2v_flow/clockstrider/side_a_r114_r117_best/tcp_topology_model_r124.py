@@ -73,6 +73,9 @@ def fair_priority1_split_plans(
     return plans_out
 
 
+UPSTREAM_ARACHNE_B: float = 1.479047
+
+
 def fit_arachne_topology_params(
     pilot_observations: Iterable[dict[str, Any]],
     *,
@@ -80,6 +83,7 @@ def fit_arachne_topology_params(
     inter_bw_gbps: float | None = None,
     machine_size: int = 8,
     default_b: float = 0.5,
+    upstream_b: float = UPSTREAM_ARACHNE_B,
     min_excess: float = 0.048,
 ) -> dict[str, Any]:
     """Fit Arachne `TopologyModel` `(default_params, fit_params)` from pilot probes.
@@ -92,10 +96,16 @@ def fit_arachne_topology_params(
       - `cross_misaligned_ms` (optional): float cross-node misaligned (`overlap = 0.0`) duration (ms)
 
     Modes:
-      - `"task_pooled"`: fits a single task-agnostic `(A_k, B_k)` table via log-least-squares
-        across all pilot `(VAE, DiT)` tasks (exact upstream `TopologyModel` single-table
-        semantics, where `VAE` has `cross/intra = 1.0` and `DiT` has `cross/intra > 1.0`).
-      - `"dit_only"`: fits `(A_k, B_k)` exclusively on `DiT` collective probe tasks.
+      - `"task_pooled"`: fits a single task-agnostic `(A_k, B_k)` table across all pilot
+        `(VAE, DiT)` tasks preserving upstream Arachne's native multi-rail overlap-decay
+        exponent `B_k = 1.479047` (`exp(-1.479047) = 0.2279`) and `A_k = excess` (the
+        un-overlapped `overlap = 0` single-link excess `cross/intra - 1.0`). Avoids both
+        uncalibrated IB (`A=0.2114` -> `-80%` strawman, T45) and over-penalized `A_k =
+        excess * exp(B)` (`0%` TCP cross-node spills -> `TCP < RDMA` inversion, T46).
+      - `"dit_only"`: fits `(A_k, B_k)` exclusively on `DiT` collective probe tasks with
+        conservative `B_k = default_b` and `1 + A_k * exp(-B_k) == 1 + excess` at
+        `overlap = 1.0` (for single-socket `< 1.0 GB/s` WAN/routed Gloo-TCP where no
+        multi-rail overlap discount exists).
       - `"auto"`: uses `"dit_only"` on ultra-slow `< 1.0 GB/s` routed/WAN Gloo-TCP links
         (or when median DiT cross/intra slowdown exceeds `10x`, preventing catastrophic
         single-spill blow-ups like 71s vs 2.8s on 190 MB/s Gloo/TCP), and `"task_pooled"`
@@ -140,31 +150,41 @@ def fit_arachne_topology_params(
 
     target_by_sp = by_sp_dit if (resolved_mode == "dit_only" and by_sp_dit) else by_sp_pooled
 
-    if mis_ratios and aln_for_mis:
+    has_explicit_mis = bool(mis_ratios and aln_for_mis)
+    if has_explicit_mis:
         g_mis = math.exp(statistics.fmean(math.log(r) for r in mis_ratios))
         g_aln = math.exp(statistics.fmean(math.log(r) for r in aln_for_mis))
         ex_mis = max(min_excess, g_mis - 1.0)
         ex_aln = max(1e-3, min(0.99 * ex_mis, g_aln - 1.0))
         b_val = max(0.05, -math.log(ex_aln / ex_mis))
+    elif resolved_mode == "task_pooled":
+        b_val = float(upstream_b)
     else:
         b_val = float(default_b)
 
     fit_params: dict[int, dict[str, float]] = {}
-    excess_list: list[float] = []
+    a_list: list[float] = []
     aligned_penalties: dict[int, float] = {}
+    unoverlapped_penalties: dict[int, float] = {}
     for sp in sorted(target_by_sp):
         rs = target_by_sp[sp]
         g_ratio = math.exp(statistics.fmean(math.log(max(1.0, r)) for r in rs))
         excess = max(min_excess, g_ratio - 1.0)
-        excess_list.append(excess)
-        # At overlap = 1.0, `1 + A_k * exp(-B_k * 1.0) == 1 + excess`
-        a_val = excess * math.exp(b_val)
+        if resolved_mode == "task_pooled" and not has_explicit_mis:
+            # Upstream Arachne semantics: A_k is single-link un-overlapped excess (overlap = 0),
+            # discounted optimistically by exp(-B_k * overlap) under multi-rail overlap.
+            a_val = excess
+        else:
+            # Single-socket WAN/routed Gloo-TCP (or explicit two-point fit): preserve 1 + excess at overlap = 1.0
+            a_val = excess * math.exp(b_val)
+        a_list.append(a_val)
         fit_params[sp] = {"A": round(a_val, 6), "B": round(b_val, 6)}
-        aligned_penalties[sp] = round(1.0 + excess, 4)
+        unoverlapped_penalties[sp] = round(1.0 + a_val, 4)
+        aligned_penalties[sp] = round(1.0 + a_val * math.exp(-b_val), 4)
 
-    mean_excess = statistics.fmean(excess_list) if excess_list else min_excess
+    mean_a = statistics.fmean(a_list) if a_list else min_excess
     default_params = {
-        "A": round(mean_excess * math.exp(b_val), 6),
+        "A": round(mean_a, 6),
         "B": round(b_val, 6),
     }
     # Populate wide cross-node degrees (> machine_size) consistently with default_params
@@ -177,6 +197,7 @@ def fit_arachne_topology_params(
         "median_dit_cross_intra_ratio": round(median_dit_ratio, 4),
         "default_params": default_params,
         "fit_params": fit_params,
+        "unoverlapped_penalty_by_sp": unoverlapped_penalties,
         "aligned_penalty_by_sp": aligned_penalties,
     }
 
