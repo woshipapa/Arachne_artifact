@@ -97,36 +97,152 @@ def uniform_video_layout(family: str, model: str) -> tuple[int, int, list[list[i
     return dp, sp, groups
 
 
+def _solve_linear(a: list[list[float]], b: list[float]) -> list[float] | None:
+    """Pure-Python k x k Gaussian elimination with partial pivoting."""
+    n = len(b)
+    m = [list(a[i]) + [b[i]] for i in range(n)]
+    for col in range(n):
+        piv = max(range(col, n), key=lambda r: abs(m[r][col]))
+        if abs(m[piv][col]) < 1e-12:
+            return None
+        m[col], m[piv] = m[piv], m[col]
+        div = m[col][col]
+        for j in range(col, n + 1):
+            m[col][j] /= div
+        for r in range(n):
+            if r != col:
+                fac = m[r][col]
+                for j in range(col, n + 1):
+                    m[r][j] -= fac * m[col][j]
+    return [m[i][n] for i in range(n)]
+
+
+class PortableTimingCalibrator:
+    """Exact 3-feature active-set NNLS ridge calibrator eliminating OLS post-clamp blow-up."""
+
+    def __init__(self, kind: str = "flexsp", *, prior: tuple[float, float, float] | None = None, margin: float = 1.16):
+        if prior is None:
+            prior = (25.0, 28.0, 8.0) if kind == "flexsp" else (15.0, 20.0, 5.0)
+        self.prior = tuple(float(x) for x in prior)
+        self.weights = self.prior
+        self.fitted = False
+        self.margin = float(margin)
+        self.margin_bumps = 0
+        self.straggler_lb_ratio = 0.88
+        self.samples: list[tuple[tuple[float, float, float], float]] = []
+
+    def add(self, feat: tuple[float, float, float], observed_ms: float) -> None:
+        if observed_ms > 0.0 and math.isfinite(observed_ms):
+            self.samples.append((tuple(float(x) for x in feat), float(observed_ms)))
+
+    def fit(self, lam: float = 1e-2) -> bool:
+        if len(self.samples) < 3:
+            return False
+        best_sse = float("inf")
+        best_w: tuple[float, float, float] | None = None
+        for mask in range(1, 8):
+            idxs = [i for i in range(3) if (mask >> i) & 1]
+            k = len(idxs)
+            xtx = [[lam if r == c else 0.0 for c in range(k)] for r in range(k)]
+            xty = [0.0] * k
+            for feat, y in self.samples:
+                for r_i, fi in enumerate(idxs):
+                    xty[r_i] += feat[fi] * y
+                    for c_i, fj in enumerate(idxs):
+                        xtx[r_i][c_i] += feat[fi] * feat[fj]
+            sol = _solve_linear(xtx, xty)
+            if sol is None or not all(math.isfinite(v) and v >= -1e-9 for v in sol):
+                continue
+            cand = [0.0, 0.0, 0.0]
+            for r_i, fi in enumerate(idxs):
+                cand[fi] = max(0.0, sol[r_i])
+            if sum(cand) <= 1e-9:
+                continue
+            sse = sum((sum(cand[j] * feat[j] for j in range(3)) - y) ** 2 for feat, y in self.samples) + lam * sum(v * v for v in cand)
+            if sse < best_sse:
+                best_sse = sse
+                best_w = (cand[0], cand[1], cand[2])
+        if best_w is None:
+            return False
+        self.weights = best_w
+        self.fitted = True
+        ratios = [y / max(1.0, sum(w * x for w, x in zip(self.weights, feat))) for feat, y in self.samples]
+        if ratios:
+            self.straggler_lb_ratio = max(0.72, min(0.90, 0.94 * min(ratios)))
+            self.margin = min(1.35, max(self.margin, 1.06 * max(ratios)))
+        return True
+
+    def predict(self, feat: tuple[float, float, float]) -> float:
+        return max(1.0, sum(w * x for w, x in zip(self.weights, feat)))
+
+
 def choose_uniform_l2_rungs(
     group_loads: list[float],
     family: str,
     *,
     is_balanced: bool = False,
     sm_eff_mhz_boost: float | None = None,
+    margin: float = 1.16,
+    alpha: float = 0.80,
+    min_mhz: int = 0,
+    switch_overhead_ms: float = 0.0,
 ) -> list[int]:
-    """Select uniform-plan L2 clock targets (straggler stays Boost 0; T04-safe on B300)."""
+    """Select physics-safe deep-slack L2 targets (straggler stays Boost 0; T04-safe on B300)."""
     if is_balanced or len(group_loads) < 2:
         return [0] * len(group_loads)
     dev = u123.get_unified_device(family)
     rungs = u123.prune_droop_rungs(dev.rungs, sm_eff_mhz_boost, dev)
-    pos_rungs = [r for r in rungs if r > 0]
+    active_floor = int(min_mhz) if int(min_mhz) > 0 else (1200 if dev.family in ("h100", "h200", "b300") else dev.park_mhz)
+    pos_rungs = [r for r in rungs if r > 0 and r >= active_floor]
     if not pos_rungs:
         return [0] * len(group_loads)
     max_load = max(group_loads)
-    if max_load <= 0.0:
+    budget = max_load - max(0.0, float(switch_overhead_ms))
+    if budget <= 0.0:
         return [0] * len(group_loads)
+    peak_mhz = float(sm_eff_mhz_boost or dev.boost_mhz)
     out = []
     for load in group_loads:
-        ratio = load / max_load
-        if ratio >= 0.88:
+        if load >= 0.999 * max_load:
             out.append(0)
-        elif ratio <= 0.45:
-            out.append(pos_rungs[-1])
-        elif ratio <= 0.68 and len(pos_rungs) >= 2:
-            out.append(pos_rungs[-2])
+            continue
+        if switch_overhead_ms > 0.0 and float(load) < 160.0:
+            out.append(0)
+            continue
+        r_eff = float(margin) * float(load) / float(budget)
+        if r_eff >= 0.92:
+            out.append(0)
+            continue
+        denom = max(1e-6, 1.0 - (1.0 - float(alpha)) * r_eff)
+        f_safe = peak_mhz * (float(alpha) * r_eff) / denom
+        if f_safe > pos_rungs[0]:
+            out.append(0)
         else:
-            out.append(pos_rungs[0])
+            eligible = [r for r in pos_rungs if r >= f_safe]
+            out.append(min(eligible) if eligible else pos_rungs[-1])
     return [u123.sanitize_target_mhz(x, dev, strict=True) for x in out]
+
+
+def zero_overhead_barrier_park_decision(
+    family: str,
+    *,
+    max_pred_ms: float,
+    local_compute_ms: float,
+    straggler_lb_ratio: float = 0.88,
+) -> dict:
+    """Decide zero-overhead barrier floor parking with pre-barrier lookahead Boost restore."""
+    dev = u123.get_unified_device(family)
+    lead_ms = max(dev.restore_lead_ms, 120.0 if dev.family in ("h100", "h200") else 65.0 if dev.family == "b300" else 55.0)
+    min_park_ms = lead_ms + (140.0 if dev.family in ("h100", "h200", "b300") else 125.0)
+    safe_wait_ms = float(max_pred_ms) * float(straggler_lb_ratio) - float(local_compute_ms)
+    if safe_wait_ms < min_park_ms:
+        return {"park": False, "park_mhz": 0, "pre_unlock_now": True, "restore_delay_s": 0.0}
+    return {
+        "park": True,
+        "park_mhz": u123.sanitize_target_mhz(dev.park_mhz, dev, strict=True),
+        "pre_unlock_now": False,
+        "restore_delay_s": max(0.0, (safe_wait_ms - lead_ms) / 1000.0),
+    }
 
 
 def build_synthetic_check_plan(track: str, family: str, cell_id: str, *, warmup: int = 10, meas: int = 50) -> dict:

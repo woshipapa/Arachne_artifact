@@ -13,6 +13,7 @@ if str(HERE) not in sys.path:
 
 import clockstrider_unified_r123 as u123
 import megatron_uniform_l2_portable_r123 as meg
+import tcp_topology_model_r124 as topo124
 
 try:
     import flexsp_comm_barrier_r123 as fcb
@@ -174,6 +175,118 @@ class UnifiedR123SuiteTests(unittest.TestCase):
             self.assertEqual(pol.prepare_dag_tasks(tasks)[0]["gpus"], [0, 1, 4, 5])
             self.assertTrue(pol.should_lookahead_upshift(1350, 0))
             self.assertFalse(pol.should_lookahead_upshift(1350, 1500))
+
+    def test_deep_slack_selector_and_online_calibrator(self) -> None:
+        try:
+            import exec_megatron_live_r123 as m123
+        except ImportError:
+            return
+        # Deep-slack group (ratio 0.20) drops to 900 MHz on H100; near-straggler (0.90) stays 0.
+        h100_clk = m123.select_slack_safe_mhz([1000.0, 200.0, 900.0, 500.0], "h100")
+        self.assertEqual(h100_clk[0], 0)
+        self.assertEqual(h100_clk[1], 900)
+        self.assertEqual(h100_clk[2], 0)
+        self.assertEqual(h100_clk[3], 1050)
+        # RTX 5090 never drops below verified 1650 MHz floor.
+        clk_5090 = m123.select_slack_safe_mhz([1000.0, 100.0, 400.0, 900.0], "5090")
+        self.assertEqual(clk_5090[0], 0)
+        self.assertEqual(clk_5090[1], 1650)
+        self.assertEqual(clk_5090[3], 0)
+        # OnlineTimingCalibrator learns per-doc overhead so 6-doc bin (30,448 tok) beats naive quadratic proxy!
+        cal = m123.OnlineTimingCalibrator("flexsp")
+        true_w = (120.0, 18.0, 4.0)
+        feats = [
+            (2.0, 32.24, 9.75),
+            (6.0, 30.45, 2.91),
+            (3.0, 24.00, 3.20),
+            (5.0, 28.00, 1.80),
+            (1.0, 31.80, 10.11),
+            (4.0, 20.00, 1.50),
+        ]
+        for f in feats:
+            cal.add(f, sum(w * x for w, x in zip(true_w, f)))
+        self.assertTrue(cal.fit())
+        p2 = cal.predict((2.0, 32.24, 9.75))
+        p6 = cal.predict((6.0, 30.45, 2.91))
+        self.assertGreater(p6, p2)  # correctly identifies 6-doc bin as straggler!
+        self.assertTrue(cal.observe_measured_group_times([1000.0, 1050.0], [False, True]))
+        self.assertGreater(cal.margin, 1.12)
+        # Collinear DP=1 regression check: active-set NNLS prevents post-clamp blow-up!
+        cal_dp1 = meg.PortableTimingCalibrator("flexsp")
+        for feat, y in [
+            ((8.0, 44.04, 5.10), 1650.0),
+            ((8.0, 51.78, 8.60), 1820.0),
+            ((8.0, 50.91, 6.40), 1740.0),
+            ((8.0, 54.04, 8.30), 1810.0),
+            ((8.0, 57.45, 11.5), 1960.0),
+            ((8.0, 44.55, 4.40), 1610.0),
+        ]:
+            cal_dp1.add(feat, y)
+        self.assertTrue(cal_dp1.fit())
+        self.assertLess(cal_dp1.predict((1.0, 2.048, 0.042)), 300.0)
+        short_park = meg.zero_overhead_barrier_park_decision("h100", max_pred_ms=800.0, local_compute_ms=600.0)
+        self.assertFalse(short_park["park"])
+        self.assertTrue(short_park["pre_unlock_now"])
+        long_park = meg.zero_overhead_barrier_park_decision("h100", max_pred_ms=1500.0, local_compute_ms=600.0)
+        self.assertTrue(long_park["park"])
+        self.assertEqual(long_park["park_mhz"], 900)
+        self.assertGreater(long_park["restore_delay_s"], 0.0)
+
+    def test_tcp_topology_model_r124_splits_fit_session_and_colocation(self) -> None:
+        groups = {0: list(range(0, 8)), 1: list(range(8, 16))}
+        splits6 = topo124.fair_priority1_split_plans(6, groups)
+        self.assertIn({0: 6}, splits6)
+        self.assertIn({1: 6}, splits6)
+        self.assertIn({0: 3, 1: 3}, splits6)
+        self.assertTrue(all(0 not in p.values() and sum(p.values()) == 6 for p in splits6))
+
+        # 2.83 GB/s LAN TCP resolves to task_pooled (~1.5x-1.7x), while <1 GB/s Gloo/TCP resolves to dit_only (~40x+)
+        lan_obs = [
+            {"op": "VAE", "sp": 4, "intra_ms": 100.0, "cross_aligned_ms": 100.0},
+            {"op": "DIT", "sp": 4, "intra_ms": 1000.0, "cross_aligned_ms": 2600.0},
+        ]
+        lan_fit = topo124.fit_arachne_topology_params(lan_obs, mode="auto", inter_bw_gbps=2.83)
+        self.assertEqual(lan_fit["resolved_mode"], "task_pooled")
+        self.assertGreater(lan_fit["aligned_penalty_by_sp"][4], 1.50)
+        self.assertLess(lan_fit["aligned_penalty_by_sp"][4], 2.00)
+
+        wan_obs = [
+            {"op": "VAE", "sp": 6, "intra_ms": 0.7, "cross_aligned_ms": 0.7},
+            {"op": "DIT", "sp": 6, "intra_ms": 900.0, "cross_aligned_ms": 54000.0},
+        ]
+        wan_fit = topo124.fit_arachne_topology_params(wan_obs, mode="auto", inter_bw_gbps=0.19)
+        self.assertEqual(wan_fit["resolved_mode"], "dit_only")
+        self.assertAlmostEqual(wan_fit["aligned_penalty_by_sp"][6], 60.0, places=2)
+
+        # Dummy scheduler check for calibrated_topology_session (including ga58 fit_params equality)
+        class _DummyTopo:
+            def __init__(self, params_file: str, machine_size: int = 8, enable_topology: bool = True):
+                self.default_params = {"A": 0.211386, "B": 1.479047}
+                self.fit_params = {8: dict(self.default_params)}
+
+        class _DummySched:
+            TopologyModel = _DummyTopo
+            @staticmethod
+            def _generate_split_plans(k: int, mg: dict[int, list[int]]):
+                return []
+
+        with topo124.calibrated_topology_session(_DummySched, wan_fit):
+            t1 = _DummySched.TopologyModel("fit_results.json", machine_size=8, enable_topology=True)
+            t2 = _DummySched.TopologyModel("fit_results.json", machine_size=8, enable_topology=True)
+            self.assertEqual(t1.fit_params, t2.fit_params)
+            self.assertEqual(t1.fit_params[6], wan_fit["fit_params"][6])
+            self.assertIn({0: 4}, _DummySched._generate_split_plans(4, groups))
+        t_restored = _DummySched.TopologyModel("fit_results.json")
+        self.assertAlmostEqual(t_restored.default_params["A"], 0.211386, places=5)
+
+        # Work-conserving VAE -> DiT same-node co-location
+        tasks = [
+            {"name": "1_49_656_352_0_VAE", "gpus": [0, 1], "dependencies": [], "args": {"task_type": "VAE", "sp": 2}},
+            {"name": "1_49_656_352_0_DIT", "gpus": [8, 9, 10], "dependencies": ["1_49_656_352_0_VAE"], "args": {"task_type": "DIT", "sp": 3}},
+        ]
+        coloc = topo124.colocate_single_node_vae_to_dit(tasks, machine_size=8)
+        self.assertEqual(coloc[0]["gpus"], [8, 9])
+        self.assertEqual(coloc[1]["gpus"], [8, 9, 10])
 
 
 if __name__ == "__main__":
