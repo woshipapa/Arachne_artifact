@@ -299,6 +299,15 @@ def audit(raw):
     identity = matched(raw, plan)
     sites = [raw / k / EXP for k in rec["sites"]]
     base = sites[0]
+    from unified221 import peer_liveness
+
+    if peer_liveness.enabled(plan):
+        assert not any(list(s.glob("failure-rank-*.json")) for s in sites)
+        peer_liveness.confirm(
+            read(base / "peer-before.json"),
+            read(base / "peer-after.json"),
+            2 if plan["kind"] == "video" else 1,
+        )
     result = read(base / "result.json")
     assert result["code"] == read(base / "source.json")
     assert result["world"] == plan["world"]

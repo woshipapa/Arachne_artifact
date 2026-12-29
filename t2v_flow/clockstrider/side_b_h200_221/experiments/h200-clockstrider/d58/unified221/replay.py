@@ -133,6 +133,7 @@ def perform(plan, engine, source, tasks, program, clock, board, gather):
 
 def replay(plan, rank, device, gather, group, board, clock, log):
     from replay58 import instantiate
+    from unified221 import peer_liveness
 
     orders = validate(plan)
     arms = plan["arms"]
@@ -144,6 +145,10 @@ def replay(plan, rank, device, gather, group, board, clock, log):
     with ExitStack() as stack:
         engine = instantiate(plan, rank, device, group, gather)
         stack.callback(engine.close)
+        routes = None
+        minimum = 1 if is_flex else 2
+        if peer_liveness.enabled(plan):
+            routes = peer_liveness.audit(rank, gather, minimum)
         audit = Journal("rank-audit.jsonl.gz") if rank == 0 else None
         if audit:
             stack.callback(audit.close)
@@ -178,9 +183,14 @@ def replay(plan, rank, device, gather, group, board, clock, log):
                     bridge=flags.get("bridge", True),
                     tail=flags.get("tail", True),
                 )
-                rows = perform(
-                    plan, engine, source, tasks, program, clock, board, gather
-                )
+                try:
+                    rows = perform(
+                        plan, engine, source, tasks, program, clock, board, gather
+                    )
+                except BaseException as exc:
+                    if routes is not None:
+                        peer_liveness.failure(rank, i, position, arm, exc)
+                    raise
                 m = measure(plan, source, tasks, targets, rows, arm)
                 work.add(m["logical_flops"])
                 updates = fb.observe(tasks, targets, rows, i, stats) if closed else []
@@ -221,6 +231,8 @@ def replay(plan, rank, device, gather, group, board, clock, log):
                     allrows.append(m)
                 log(m)
             assert len(work) == 1
+        if routes is not None:
+            peer_liveness.audit(rank, gather, minimum, routes)
     assert len(allrows) == 50 * len(arms)
     if rank == 0:
         summary = {}

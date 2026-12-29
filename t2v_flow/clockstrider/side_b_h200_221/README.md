@@ -132,6 +132,21 @@ total over 24 calls divided by 24. The 1024 MiB control is unchanged.
 The CPU Gloo probe uses 16 processes and 4096 bytes in each direction.
 It exercises payload and sequence checks without reporting GPU energy.
 
+## Opt-in dual-node TCP liveness and fault capture
+
+Keep the previously sealed inputs, all five arms and release rules identical.
+The retry protects only reciprocal TCP connections owned by two participating
+workers on different sites. Validate the entire connection set and kernel
+options outside the measurement windows. This is a diagnostic intervention
+for a stalled preheat. The underlying fault has not been conclusively identified.
+Worker exceptions are recorded before process-group teardown can block.
+
+Run unified221/tests/probe_peers.py on CPU with CUDA visibility disabled.
+The additional probe_peer_broker.py uses the original R102 implementation
+provided by the operator. It covers two publishers, error propagation,
+prefetch, shared host transfers and recovery with synthetic BF16 payloads.
+Keep private launch configuration and all run outputs outside this tree.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.

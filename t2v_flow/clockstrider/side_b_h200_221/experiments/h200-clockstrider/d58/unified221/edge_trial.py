@@ -20,8 +20,10 @@ PAIR_PILOT = "c123pc360"
 PAIR_TRIAL = "edge123pc360"
 GROUP_PILOT = "c123pc360g"
 GROUP_TRIAL = "edge123pc360g"
-PAIR_TRIALS = (PAIR_TRIAL, GROUP_TRIAL)
+PEER_TRIAL = "edge123pc360k"
+PAIR_TRIALS = (PAIR_TRIAL, GROUP_TRIAL, PEER_TRIAL)
 ENTRIES = {
+    PEER_TRIAL: (GROUP_PILOT, "PAIR-2-PEERS-1.md"),
     GROUP_TRIAL: (GROUP_PILOT, "PAIR-2-OPS-GRADIENT-8.md"),
     TRIAL: (PILOT, "EDGE-123-1.md"),
     DIRECT_TRIAL: (DIRECT_PILOT, "EDGE-123-2.md"),
@@ -36,7 +38,7 @@ def variant(base, protocol, original, manifest, trial=TRIAL):
         assert base["geometry"] == [42, 48, 64]
         assert base["menu"] == [[1, 1], [2, 1], [3, 1], [6, 1]]
         assert base["chronology"]["video_link"] == base["provenance"]["link"]
-        if trial == GROUP_TRIAL:
+        if trial in (GROUP_TRIAL, PEER_TRIAL):
             operators = base["provenance"]["link"].get("operators", {})
             assert operators.get("operators") == "op123d"
     else:
@@ -61,6 +63,11 @@ def variant(base, protocol, original, manifest, trial=TRIAL):
         data["chronology"]["release_edge"].update(
             restore_lead_ms=120.0, min_lock_phase_ms=500.0
         )
+    if trial == PEER_TRIAL:
+        from unified221.peer_liveness import contract
+
+        assert "peer_liveness" not in base["chronology"]
+        data["chronology"]["peer_liveness"] = contract()
     return data
 
 
