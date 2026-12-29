@@ -1,4 +1,4 @@
-"""Version control for the single independent R123 early-return validation."""
+"""Version control for each independent R123 early-return validation."""
 
 import gzip
 import json
@@ -16,23 +16,31 @@ PILOT = "c123w360"
 TRIAL = "edge123w360"
 DIRECT_PILOT = "c123dw360"
 DIRECT_TRIAL = "edge123dw360"
+PAIR_PILOT = "c123pc360"
+PAIR_TRIAL = "edge123pc360"
 ENTRIES = {
     TRIAL: (PILOT, "EDGE-123-1.md"),
     DIRECT_TRIAL: (DIRECT_PILOT, "EDGE-123-2.md"),
+    PAIR_TRIAL: (PAIR_PILOT, "EDGE-123-16.md"),
 }
 
 
 def variant(base, protocol, original, manifest, trial=TRIAL):
-    assert (
-        base["kind"] == "video" and base["world"] == 8 and base["model"] == "wan21_1_3b"
-    )
+    assert base["kind"] == "video"
+    if trial == PAIR_TRIAL:
+        assert base["world"] == 16 and base["model"] == "cogvideox_5b"
+        assert base["geometry"] == [42, 48, 64]
+        assert base["menu"] == [[1, 1], [2, 1], [3, 1], [6, 1]]
+        assert base["chronology"]["video_link"] == base["provenance"]["link"]
+    else:
+        assert base["world"] == 8 and base["model"] == "wan21_1_3b"
     assert base["domain"] == "360p" and base["scheme"] == "five"
     assert base["provenance"]["pilot"] == ENTRIES[trial][0] and not base.get(
         "mechanisms"
     )
     from unified221.calibration import extended
 
-    assert extended(base) == (trial == DIRECT_TRIAL)
+    assert extended(base) == (trial in (DIRECT_TRIAL, PAIR_TRIAL))
     assert "release_edge" not in base["chronology"]
     data = deepcopy(base)
     data["chronology"]["release_edge"] = dict(
@@ -42,7 +50,7 @@ def variant(base, protocol, original, manifest, trial=TRIAL):
         fit_manifest=manifest,
         trial=trial,
     )
-    if trial == DIRECT_TRIAL:
+    if trial in (DIRECT_TRIAL, PAIR_TRIAL):
         data["chronology"]["release_edge"].update(
             restore_lead_ms=120.0, min_lock_phase_ms=500.0
         )
@@ -86,16 +94,25 @@ def summary(records, meta):
     active = Counter()
     issues = []
     detail = []
+    world = 16 if meta["name"] == PAIR_TRIAL else 8
+    assert meta["name"] in ENTRIES and meta["identity"]["card_count"] == world
+    assert meta["telemetry_windows"] == 300 * world
+    coverage = [Counter() for _ in range(world)]
     for line, a in enumerate(records, 1):
-        assert len(a["raw"]) == 8
+        assert [row["rank"] for row in a["raw"]] == list(range(world))
+        assert a["warmup"] == (line <= 50)
         for row in a["raw"]:
             counts["rank_windows"] += 1
+            local = coverage[row["rank"]]
+            local["windows"] += 1
+            local["with_samples"] += int(row["n"] > 0)
             for p in row["phases"]:
                 last = p is row["phases"][-1] and bool(p.get("gradient"))
                 assert last == ("release_edge" in p)
                 if not last:
                     continue
                 m = p["release_edge"]
+                local["events"] += 1
                 counts["events"] += 1
                 counts["observed"] += int(m["ready"])
                 counts["requested"] += int(m["requested"])
@@ -112,13 +129,15 @@ def summary(records, meta):
                     and m.get("margin_ns", -1) >= 0
                     and m.get("observed_ns", -1) * 2 >= m.get("duration_ns", 0) > 0
                 )
+                local["targeted"] += 1
+                local["qualified"] += int(ok)
                 if not ok:
                     issues.append([line, row["rank"]])
                 detail.append(
                     dict(line=line, arm=a["arm"], rank=row["rank"], target=hz, **m)
                 )
     assert (
-        counts["rank_windows"] == 2400
+        counts["rank_windows"] == 300 * world
         and meta["measured"] == 250
         and meta["warmup"] == 50
     )
@@ -132,6 +151,7 @@ def summary(records, meta):
     gates = meta["verdict"]["checks"]
     passed = (
         not issues
+        and all(c["with_samples"] == c["windows"] == 300 for c in coverage)
         and counts["events"] == counts["observed"]
         and counts["requested"] == sum(active.values())
         and len(active) == 3
@@ -140,6 +160,7 @@ def summary(records, meta):
     )
     return dict(
         counts=dict(counts),
+        by_rank=[dict(rank=i, **lane) for i, lane in enumerate(coverage)],
         active=dict(active),
         failed=issues,
         engineering=passed,

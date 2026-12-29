@@ -95,6 +95,16 @@ GLOO_SOCKET_IFNAME to the loopback interface and run unified221/tests/probe_ops.
 from the same directory and environment as the synthetic test suite.
 Site-specific tests, machine enrollment and measurements stay outside this package.
 
+## Per-device recovery audit
+
+A separate optional video qualification binds the unchanged parent plan,
+16 distinct ranks, both nodes and the selected link. Its evidence requires
+300 ordered windows per device including 50 warmup windows. Every nonzero
+terminal phase needs observed clock coverage of at least half its duration.
+An incomplete trace on either node disqualifies the trial. Replay uses the
+registered controller timing. No normal arm opts into the trial by default.
+Only synthetic tests accompany the offline verifier.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.
