@@ -35,6 +35,10 @@ def build_device(model, dev, groups, offload=False, *, count=False):
 def run_matched(plan, rank, device, gather, group, board, clock, log):
     from bench_matched_sp_ring_vs_ulysses_r104 import workload, discard_gradient
 
+    if "unified" in plan:
+        from unified221.pair_matched import validate
+
+        validate(plan)
     if plan.get("channels"):
         from stripe58 import Pipe, create
         from fabric import bind_pair, validate_staging

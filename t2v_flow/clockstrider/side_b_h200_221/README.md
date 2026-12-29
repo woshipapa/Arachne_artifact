@@ -147,6 +147,17 @@ provided by the operator. It covers two publishers, error propagation,
 prefetch, shared host transfers and recovery with synthetic BF16 payloads.
 Keep private launch configuration and all run outputs outside this tree.
 
+## Matched SP2 communication control
+
+The executor validates both registered method orders on the same shape and
+the same two active ranks. The pure checks in diagnostics/r104_ledger.py
+recompute per-direction bytes, call counts, path exclusivity, and the logical
+attention work. Count power readings above 700 W and the NVML 0x4 bit
+separately on the exact interval. Preserve the R104 shard-local SDPA mean
+interpretation of Ring. This control does not establish equivalence to
+global softmax. Only shape validation, measurement code and CPU tests are
+included here. Infrastructure, machine identities, plans and runs are excluded.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.
