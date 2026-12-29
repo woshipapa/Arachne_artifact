@@ -11,6 +11,7 @@ from package58 import EXP
 from plan58 import base_dir, check_list, committed, seal, root
 from register import read, write
 from unified221.edge import MODE
+from unified221 import byte_edge
 
 PILOT = "c123w360"
 TRIAL = "edge123w360"
@@ -21,8 +22,10 @@ PAIR_TRIAL = "edge123pc360"
 GROUP_PILOT = "c123pc360g"
 GROUP_TRIAL = "edge123pc360g"
 PEER_TRIAL = "edge123pc360k"
-PAIR_TRIALS = (PAIR_TRIAL, GROUP_TRIAL, PEER_TRIAL)
+BYTE_TRIAL = byte_edge.TRIAL
+PAIR_TRIALS = (PAIR_TRIAL, GROUP_TRIAL, PEER_TRIAL, BYTE_TRIAL)
 ENTRIES = {
+    BYTE_TRIAL: (GROUP_PILOT, "PAIR-2-EDGE-THIRD-1.md"),
     PEER_TRIAL: (GROUP_PILOT, "PAIR-2-PEERS-1.md"),
     GROUP_TRIAL: (GROUP_PILOT, "PAIR-2-OPS-GRADIENT-8.md"),
     TRIAL: (PILOT, "EDGE-123-1.md"),
@@ -38,7 +41,7 @@ def variant(base, protocol, original, manifest, trial=TRIAL):
         assert base["geometry"] == [42, 48, 64]
         assert base["menu"] == [[1, 1], [2, 1], [3, 1], [6, 1]]
         assert base["chronology"]["video_link"] == base["provenance"]["link"]
-        if trial in (GROUP_TRIAL, PEER_TRIAL):
+        if trial in (GROUP_TRIAL, PEER_TRIAL, BYTE_TRIAL):
             operators = base["provenance"]["link"].get("operators", {})
             assert operators.get("operators") == "op123d"
     else:
@@ -63,7 +66,11 @@ def variant(base, protocol, original, manifest, trial=TRIAL):
         data["chronology"]["release_edge"].update(
             restore_lead_ms=120.0, min_lock_phase_ms=500.0
         )
-    if trial == PEER_TRIAL:
+    if trial == BYTE_TRIAL:
+        data["chronology"]["release_edge"].update(
+            mode=byte_edge.MODE, byte_rule=byte_edge.contract()
+        )
+    if trial in (PEER_TRIAL, BYTE_TRIAL):
         from unified221.peer_liveness import contract
 
         assert "peer_liveness" not in base["chronology"]
@@ -83,7 +90,22 @@ def original(trial=TRIAL):
     committed(score)
     assert read(score)["plan"] == manifest
     protocol = committed(base_dir() / note)
-    return variant(read(plan), protocol, committed(plan), manifest, trial)
+    data = variant(read(plan), protocol, committed(plan), manifest, trial)
+    if trial == BYTE_TRIAL:
+        # Remove only the versioned event marker. The old execution order,
+        # frequencies, peer contract, and all application fields must match.
+        parent = base_dir() / "unified-trials" / PEER_TRIAL
+        check_list(parent)
+        committed(parent / "SHA256SUMS")
+        prior = read(parent / "plan.json")
+        committed(parent / "plan.json")
+        assert prior == original(PEER_TRIAL)
+        test = deepcopy(data)
+        test["chronology"]["release_edge"] = prior["chronology"]["release_edge"]
+        from unified221.trace import verify
+
+        verify(test, prior)
+    return data
 
 
 def verify_registration(data):
@@ -112,6 +134,7 @@ def summary(records, meta):
     assert meta["name"] in ENTRIES and meta["identity"]["card_count"] == world
     assert meta["telemetry_windows"] == 300 * world
     coverage = [Counter() for _ in range(world)]
+    marker_arms = Counter()
     for line, a in enumerate(records, 1):
         assert [row["rank"] for row in a["raw"]] == list(range(world))
         assert a["warmup"] == (line <= 50)
@@ -126,6 +149,11 @@ def summary(records, meta):
                 if not last:
                     continue
                 m = p["release_edge"]
+                assert ("byte_edge" in m) == (meta["name"] == BYTE_TRIAL)
+                if meta["name"] == BYTE_TRIAL:
+                    byte_edge.verify_copy(m, p["gradient"])
+                    counts["third_byte_checks"] += 1
+                    marker_arms[a["arm"], a["warmup"]] += 1
                 local["events"] += 1
                 counts["events"] += 1
                 counts["observed"] += int(m["ready"])
@@ -155,6 +183,13 @@ def summary(records, meta):
         and meta["measured"] == 250
         and meta["warmup"] == 50
     )
+    if meta["name"] == BYTE_TRIAL:
+        from register import ARMS
+
+        assert set(marker_arms) == {
+            (arm, warmup) for arm in ARMS for warmup in (False, True)
+        }
+        assert counts["third_byte_checks"] == counts["events"] > 0
     v = meta["by_arm"]
     primary = v["L2-full"]
     strict = (

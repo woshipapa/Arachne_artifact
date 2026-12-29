@@ -1,6 +1,7 @@
 """Opt-in release during the existing synchronous gradient copy, never after a new wait."""
 
 from time import monotonic_ns as ns
+from unified221 import byte_edge
 
 MODE = "r123-first-d2h-v1"
 
@@ -9,7 +10,12 @@ def enabled(plan):
     binding = plan.get("chronology", {}).get("release_edge")
     if binding is None:
         return False
-    assert binding["mode"] == MODE and plan["kind"] == "video"
+    assert plan["kind"] == "video"
+    if binding["mode"] == byte_edge.MODE:
+        assert binding["trial"] == byte_edge.TRIAL and "direct" in plan
+        assert "byte_rule" in binding and plan["world"] == 16
+    else:
+        assert binding["mode"] == MODE and "byte_rule" not in binding
     if "direct" in plan:
         assert binding.get("restore_lead_ms") == 120.0
         assert binding.get("min_lock_phase_ms") == 500.0
@@ -81,6 +87,8 @@ def inspect(rank, points):
             j == len(phases) - 1 and p["i"] == mark["index"] and mark["following"] == 0
         )
         assert p["gradient"] and 0 < mark["copied"] <= p["gradient"]["payload_bytes"]
+        if "byte_edge" in mark:
+            byte_edge.verify_copy(mark, p["gradient"])
         assert (
             p["start"]
             <= mark["enqueued"]

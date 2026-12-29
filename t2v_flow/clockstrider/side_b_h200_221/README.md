@@ -158,6 +158,21 @@ interpretation of Ring. This control does not establish equivalence to
 global softmax. Only shape validation, measurement code and CPU tests are
 included here. Infrastructure, machine identities, plans and runs are excluded.
 
+## Independent two-node Cog 360p validation
+
+The opt-in variant checks the existing backward event once after the first
+blocking gradient copy and accumulation that reaches one third of the
+participating bytes. The common SP1 admission and local BF16 tensor layout
+must agree before warmup. For the pinned 42-block implementation the
+boundary falls after copy 56 of 168. The trigger compares cumulative bytes.
+The original measurement includes the rest of the gradient pass.
+
+All five arms record the same marker. Base and L1 stay unlocked. The test
+checks both fresh and accumulated gradients, asymmetric tensor sizes,
+missing participants, marker tampering and the existing completion fallback.
+This variant is confined to the registered 16-card video validation. The
+shared runtime also runs language workloads, which never enable this path.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.

@@ -208,6 +208,11 @@ def admit(net, shape, gather, rank):
     if rank == 0:
         write("max-shape.json", dict(shape=shape, sp=1, records=record))
     assert not any(x["error"] for x in record), record
+    release = net.plan.get("chronology", {}).get("release_edge", {})
+    if "byte_rule" in release:
+        from unified221.byte_edge import bind
+
+        bind(net.grads, record[0]["gradient"], net.plan)
     torch.cuda.empty_cache()
     touch()
 

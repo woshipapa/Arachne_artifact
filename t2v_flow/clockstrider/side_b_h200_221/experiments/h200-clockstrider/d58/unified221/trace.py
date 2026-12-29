@@ -105,6 +105,14 @@ def evidence(rows, tasks, targets, fb, plan, arm, enabled):
                 has_edge(plan) and bool(p.get("gradient")) and i == prog.local[-1]
             )
             assert ("release_edge" in p) == expected_marker
+            if expected_marker:
+                from unified221 import byte_edge
+
+                mark = p["release_edge"]
+                policy = plan["chronology"]["release_edge"]
+                assert ("byte_edge" in mark) == (policy["mode"] == byte_edge.MODE)
+                if "byte_edge" in mark:
+                    byte_edge.verify_copy(mark, p["gradient"])
             if p.get("gradient"):
                 g = p["gradient"]
                 width = len(tasks[i]["gpus"])

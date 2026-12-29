@@ -31,6 +31,7 @@ class HostGrads:
         self.host = self.store.split(sizes)
         self.temp = torch.empty(max(sizes), **kw)
         self.expected = None
+        self.byte_rule = None
         self.start()
 
     def start(self):
@@ -42,6 +43,8 @@ class HostGrads:
 
         t0 = monotonic_ns()
         copied = added = 0
+        rule = self.byte_rule
+        threshold = 1 if rule is None else (rule["total"] + 2) // 3
         used = set()
         with torch.no_grad():
             for i, (name, p) in enumerate(self.params):
@@ -61,8 +64,21 @@ class HostGrads:
                     added += n
                 else:
                     dest.copy_(g, non_blocking=False)
-                if boundary is not None and not copied:
-                    boundary.after_copy(n)
+                if boundary is not None and copied < threshold <= copied + n:
+                    boundary.after_copy(copied + n)
+                    if rule is not None:
+                        # Write the witness after the original event query/dispatch.
+                        proof = dict(
+                            total=rule["total"],
+                            params=rule["params"],
+                            first_bytes=rule["first_bytes"],
+                            ordinal=len(used),
+                            previous_bytes=copied,
+                            trigger_bytes=n,
+                        )
+                        if proof != rule:
+                            raise RuntimeError("gradient crossing changed")
+                        boundary.record["byte_edge"] = proof
                 copied += n
                 p.grad = None
         if not used:
@@ -71,6 +87,12 @@ class HostGrads:
             self.expected = used
         if self.expected != used:
             raise RuntimeError("gradient participation changed")
+        if rule is not None and (
+            copied != rule["total"]
+            or len(used) != rule["params"]
+            or (boundary is not None and "byte_edge" not in boundary.record)
+        ):
+            raise RuntimeError("gradient byte budget changed")
         self.seen.update(used)
         self.steps += 1
         return dict(
