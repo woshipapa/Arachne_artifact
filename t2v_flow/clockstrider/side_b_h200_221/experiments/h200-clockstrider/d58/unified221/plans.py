@@ -9,9 +9,10 @@ from canonical58 import digest
 import link58
 from plan58 import base_dir, committed, check_list, check_source_env, seal, root
 from register import ARMS, read, write, filehash, git, pure
-from unified221 import VERSION, PIN
+from unified221 import VERSION
+from unified221.revision import DEEP, record as revision_record
 from unified221.decision import pair
-from unified221.registry import DEVICE, verify_lock
+from unified221.registry import DEVICE, verify_lock, prior_lock
 from unified221.topology import physical, search
 
 
@@ -43,7 +44,8 @@ def protocol():
     source = base / "unified-reg-1"
     check_list(source)
     settings = read(source / "protocol.json")
-    assert settings["lock"] == verify_lock(base)
+    assert settings["lock"] == prior_lock(base)
+    verify_lock(base)
     return settings
 
 
@@ -57,7 +59,7 @@ def package(kind, spec, domain, records, provenance, model_fit, uniform=False):
     plan = dict(
         kind=kind,
         unified=VERSION,
-        pins=PIN,
+        pins=DEEP,
         canonical=spec["canonical"],
         source_inputs=spec["inputs"],
         input_manifest=committed(base / "r108/SHA256SUMS"),
@@ -77,6 +79,7 @@ def package(kind, spec, domain, records, provenance, model_fit, uniform=False):
         scheme=scheme,
         chronology=dict(
             schedule=config[scheme],
+            revision=revision_record(base, provenance["pilot"]),
             registration=committed(base / "UNIFIED-1.md"),
             plans=committed(base / "unified-reg-1/SHA256SUMS"),
         ),

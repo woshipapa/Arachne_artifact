@@ -115,7 +115,14 @@ def sealed(path):
         base_dir() / "unified-reg-1/SHA256SUMS"
     )
     assert data["input_manifest"] == committed(base_dir() / "r108/SHA256SUMS")
+    from unified221 import PIN
+    from unified221.revision import DEEP, record
+
     proof = data["provenance"]
+    if data["pins"] == DEEP:
+        assert data["chronology"]["revision"] == record(base_dir(), proof["pilot"])
+    else:
+        assert data["pins"] == PIN and "revision" not in data["chronology"]
     if data["kind"] == "flex":
         from unified221.flex_reg import pilot
 

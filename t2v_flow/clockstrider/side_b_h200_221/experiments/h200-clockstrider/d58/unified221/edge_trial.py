@@ -35,11 +35,13 @@ def variant(base, protocol, original, manifest):
 
 
 def original():
-    folder = base_dir() / "unified-plans" / PILOT
+    from unified221.revision import PLANS, oracle_path
+
+    folder = base_dir() / PLANS / PILOT
     check_list(folder)
     plan = folder / "plan.json"
     manifest = committed(folder / "SHA256SUMS")
-    score = base_dir() / "unified-oracle" / (PILOT + ".json")
+    score = oracle_path(base_dir(), read(plan))
     committed(score)
     assert read(score)["plan"] == manifest
     protocol = committed(base_dir() / "EDGE-123-1.md")

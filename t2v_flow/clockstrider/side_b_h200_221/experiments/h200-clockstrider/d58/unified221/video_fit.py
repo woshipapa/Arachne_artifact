@@ -97,6 +97,14 @@ def training(spec, raw):
     return train
 
 
+def fit_service(rows, op, spec):
+    if op == "VAE":
+        from unified221.vae120 import VAERegime
+
+        return VAERegime(rows, FRAMES[spec["res"]][1])
+    return video.Boost(rows, op)
+
+
 class VideoPhysics:
     def __init__(self, spec, train):
         self.spec = spec
@@ -114,14 +122,20 @@ class VideoPhysics:
             assert (
                 high in rows and locked[-1] == spec["roles"]["locked_low_" + op.lower()]
             )
-            self.model[op] = video.Boost(rows, op)
+            self.model[op] = fit_service(rows, op, spec)
             self.slopes[op] = slope(rows[high], train[locked])
             errors = []
             for out, obs in rows.items():
-                loo = video.Boost({k: v for k, v in rows.items() if k != out}, op)
+                loo = fit_service({k: v for k, v in rows.items() if k != out}, op, spec)
                 t, e = loo(out)
                 errors.append(
-                    dict(key=out, t_ms=t, e_j=e, relative=abs(t / obs["ms"] - 1))
+                    dict(
+                        key=out,
+                        t_ms=t,
+                        e_j=e,
+                        relative=abs(t / obs["ms"] - 1),
+                        vae_selection=loo.audit if op == "VAE" else None,
+                    )
                 )
             self.folds[op] = median(x["relative"] for x in errors)
             self.audit[op] = dict(
@@ -218,7 +232,13 @@ def oracle(folder, plans):
     check_list(plans)
     h = committed(plans / "SHA256SUMS")
     spec, data, info = validated(folder)
-    provenance = read(plans / "plan.json")["provenance"]
+    from unified221.revision import DEEP, record
+
+    plan = read(plans / "plan.json")
+    assert plan["pins"] == DEEP and plan["chronology"]["revision"] == record(
+        base_dir(), folder.name
+    )
+    provenance = plan["provenance"]
     assert provenance["manifest"] == info["manifest"]
     if spec["world"] == 16:
         spec["link"] = provenance["link"]
@@ -238,7 +258,10 @@ def oracle(folder, plans):
                 dict(key=k, predicted=pred, measured=[obs["ms"], obs["energy_j"]])
             )
     return dict(
-        plan=h, tests=tests, errors={k: score_fields(v) for k, v in tests.items()}
+        plan=h,
+        tests=tests,
+        forecast=plan["chronology"]["revision"]["forecast"],
+        errors={k: score_fields(v) for k, v in tests.items()},
     )
 
 

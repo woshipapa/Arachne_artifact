@@ -52,6 +52,25 @@ gradient traffic. Only the enrollment selector and offline auditor are
 provided. Deployment, device lists, real measurements and inputs remain
 outside this distribution. Unit tests use generated data.
 
+## R120 VAE and deep-clock revision
+
+The two R123 clock and uniform modules now use the revised physics
+selector with a 1.12 safety factor and a compute fraction of 0.80.
+The H200 menu extends to 1050 and 900 MHz. A clock is admissible only
+below delivered Boost. Uniform placement is identical on both arms and
+the slowest group stays unlocked. The runtime checks the per-group floor
+independently. Unmeasured language compute frequencies stay disabled.
+
+The video VAE response compares batched and pooled relative-error fits
+on training-only folds independently for time and per-rank energy. A
+second leave-one-out layer estimates uncertainty. The 700 W model ceiling
+never clips board samples. The historical schedule and the new plan are
+bound to different prediction records. Synthetic tests include droop,
+critical groups, short phases, measurement support and unknown batches.
+Fitting uses SciPy NNLS and NumPy.
+
+The video-only package binds the unused language field by digest and rejects language execution.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.

@@ -316,7 +316,9 @@ def audit(raw):
         from primes58 import audit as priming
 
         shape = priming(plan, sites)
-    oracle = base_dir() / "unified-oracle" / (plan["provenance"]["pilot"] + ".json")
+    from unified221.revision import oracle_path
+
+    oracle = oracle_path(base_dir(), plan)
     committed(oracle)
     score = read(oracle)
     assert score["plan"] == proof.get("fit_manifest", proof["manifest"])

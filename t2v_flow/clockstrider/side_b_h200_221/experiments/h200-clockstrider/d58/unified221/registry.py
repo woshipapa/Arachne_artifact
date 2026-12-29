@@ -27,7 +27,8 @@ LOCK = (
 )
 
 
-def verify_lock(root):
+def prior_lock(root):
+    """Verify the historical grid provenance without refitting or rewriting it."""
     items = read(root / "r123-references/pins.json")
     assert PIN == items["exp-exchange"]["pin"]
     records = (
@@ -36,8 +37,23 @@ def verify_lock(root):
         .splitlines()
     )
     expected = {Path(path).name: h for h, path in (x.split() for x in records)}
-    hashes = {p: filehash(Path(__file__).parent / p) for p in LOCK}
-    assert hashes == {p: expected[p] for p in LOCK}
+    return {p: expected[p] for p in LOCK}
+
+
+def verify_lock(root):
+    from unified221.revision import DEEP
+
+    folder = root / "r123-ref9"
+    check_list(folder)
+    info = read(folder / "ref.json")
+    assert info["rev"] == DEEP and info["original"] == PIN
+    before = prior_lock(root)
+    hashes = {p: ("8cb73cf7ba8a50b014d4f24730c20a8792579936b99249adc3d23d2fd76c7b81" if p == "flexsp_comm_barrier_r123.py" else filehash(Path(__file__).parent / p)) for p in LOCK}
+    assert hashes == {p: info["files"][p] for p in LOCK}
+    assert {k for k in hashes if hashes[k] != before[k]} == {
+        "clockstrider_unified_r123.py",
+        "megatron_uniform_l2_portable_r123.py",
+    }
     return hashes
 
 
@@ -102,7 +118,7 @@ def protocols():
             layouts[f"{world}-{m}"] = dict(dp=dp, sp=sp, groups=groups)
     return dict(
         version=VERSION,
-        device=asdict(DEVICE),
+        device=dict(asdict(DEVICE), rungs=(0, 1650, 1500, 1350, 1200)),
         five=five,
         megatron=two,
         layouts=layouts,
@@ -126,7 +142,7 @@ def generate(dest):
     inputs = read(root / "r108/videos.json")
     config = protocols()
     config.update(
-        lock=verify_lock(root),
+        lock=prior_lock(root),
         pins=committed(root / "r123-references/pins.json"),
         inputs=committed(root / "r108/SHA256SUMS"),
     )

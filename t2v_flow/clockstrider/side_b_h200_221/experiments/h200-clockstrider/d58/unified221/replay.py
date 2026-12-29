@@ -16,6 +16,9 @@ from order58 import abba
 
 
 def validate(plan):
+    from unified221.revision import check_application
+
+    check_application(plan)
     assert plan["unified"] == VERSION and plan["scheme"] in ("five", "megatron")
     assert (
         plan["control"]["baseline_targets"]

@@ -103,8 +103,10 @@ def choose_uniform_l2_rungs(
     *,
     is_balanced: bool = False,
     sm_eff_mhz_boost: float | None = None,
+    margin: float = 1.12,
+    alpha: float = 0.80,
 ) -> list[int]:
-    """Select uniform-plan L2 clock targets (straggler stays Boost 0; T04-safe on B300)."""
+    """Select physics-safe deep-slack L2 targets (straggler stays Boost 0; T04-safe on B300)."""
     if is_balanced or len(group_loads) < 2:
         return [0] * len(group_loads)
     dev = u123.get_unified_device(family)
@@ -115,17 +117,23 @@ def choose_uniform_l2_rungs(
     max_load = max(group_loads)
     if max_load <= 0.0:
         return [0] * len(group_loads)
+    peak_mhz = float(sm_eff_mhz_boost or dev.boost_mhz)
     out = []
     for load in group_loads:
-        ratio = load / max_load
-        if ratio >= 0.88:
+        if load >= 0.999 * max_load:
             out.append(0)
-        elif ratio <= 0.45:
-            out.append(pos_rungs[-1])
-        elif ratio <= 0.68 and len(pos_rungs) >= 2:
-            out.append(pos_rungs[-2])
+            continue
+        r_eff = float(margin) * float(load) / float(max_load)
+        if r_eff >= 0.94:
+            out.append(0)
+            continue
+        denom = max(1e-6, 1.0 - (1.0 - float(alpha)) * r_eff)
+        f_safe = peak_mhz * (float(alpha) * r_eff) / denom
+        if f_safe > pos_rungs[0]:
+            out.append(0)
         else:
-            out.append(pos_rungs[0])
+            eligible = [r for r in pos_rungs if r >= f_safe]
+            out.append(min(eligible) if eligible else pos_rungs[-1])
     return [u123.sanitize_target_mhz(x, dev, strict=True) for x in out]
 
 
