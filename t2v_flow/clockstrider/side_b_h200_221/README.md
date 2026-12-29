@@ -173,6 +173,26 @@ missing participants, marker tampering and the existing completion fallback.
 This variant is confined to the registered 16-card video validation. The
 shared runtime also runs language workloads, which never enable this path.
 
+## Two host video topology and independent validation
+
+For the R124 video protocol, both upstream GA searches enumerate single-host
+and cross-host choices using the same scheduler session. The calibration
+consumes sparse Boost measurements and a separate transport probe. It
+preserves the upstream prediction code and the per-width scoring function.
+When a group exceeds host capacity, both searches decompose an inclusive
+price with a measured communication floor and apply the aligned network
+factor once. The benchmark input and score files remain operator supplied.
+
+The selected native seed stays unchanged. The optimized candidates keep
+their physical GA ranks, with a placement change only for an eligible
+single-host VAE and its single DiT consumer. The former fixed permutation
+remains available for historical replay. The independent validation uses
+the same BF16 copy boundary and qualification criteria across all arms.
+
+The shared planner, replay checks and CPU tests are included in both
+execution trees. The language planner does not use this topology change.
+Earlier notes on asymmetric splits refer to the older video protocol.
+
 ## Code identity and scope
 
 Current sources and prior deployed variants under `earlier/` are indexed by filename and full content SHA-256. The subdirectory under `earlier/` is a short digest prefix. Match the full digest in `SHA256SUMS` to the original per-file binding to select an older variant. This archive contains execution, planning and analysis code. Data, plans, model inputs, measurements, site identity, scheduler, deployment harness, launch instructions, credentials and machine paths stay outside the distribution. The path-only `package58.py` supplies the constant used by the analysis code. A real launch depends on separately provisioned identities, inputs, guarded infrastructure and original pinned sources.

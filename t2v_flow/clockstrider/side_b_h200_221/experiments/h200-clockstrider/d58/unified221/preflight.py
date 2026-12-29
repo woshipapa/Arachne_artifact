@@ -165,6 +165,10 @@ def sealed(path):
     assert proof["manifest"] == committed(
         base_dir() / "raw" / proof["pilot"] / "SHA256SUMS"
     )
+    if "tcp124" in data["chronology"]:
+        from unified221.fabric124 import verify_training
+
+        verify_training(base_dir(), data)
     extra = {}
     if "release_edge" in data["chronology"]:
         from unified221.edge_trial import verify_registration

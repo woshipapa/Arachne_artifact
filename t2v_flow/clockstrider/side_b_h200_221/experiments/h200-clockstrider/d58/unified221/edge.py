@@ -12,7 +12,8 @@ def enabled(plan):
         return False
     assert plan["kind"] == "video"
     if binding["mode"] == byte_edge.MODE:
-        assert binding["trial"] == byte_edge.TRIAL and "direct" in plan
+        byte_edge.verify_trial(plan, binding["trial"])
+        assert "direct" in plan
         assert "byte_rule" in binding and plan["world"] == 16
     else:
         assert binding["mode"] == MODE and "byte_rule" not in binding

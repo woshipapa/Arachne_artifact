@@ -13,7 +13,7 @@ from unified221 import VERSION
 from unified221.revision import DEEP, record as revision_record
 from unified221.decision import pair
 from unified221.registry import DEVICE, verify_lock, prior_lock
-from unified221.topology import physical, search
+from unified221.topology import joint_placement, search
 
 
 def control(records):
@@ -93,6 +93,9 @@ def package(kind, spec, domain, records, provenance, model_fit, uniform=False):
         plan.update(menu=spec["menu"], largest=spec["largest"])
         if spec["world"] == 16:
             plan["chronology"]["video_link"] = provenance["link"]
+            from unified221.fabric124 import registration
+
+            plan["chronology"]["tcp124"] = registration(base, spec["tcp124"], uniform)
     else:
         from primes58 import binding
 
@@ -150,6 +153,12 @@ def build_video(folder, dest, workers):
 
     check_source_env()
     spec, raw, prov = video_fit.validated(folder)
+    if spec["world"] == 16:
+        from unified221.revision import PLANS124
+        from unified221.fabric124 import PROTOCOL
+
+        assert dest.resolve() == base_dir() / PLANS124 / folder.name
+        committed(base_dir() / PROTOCOL)
     config = protocol()
     world = spec["world"]
     uniform = config["layouts"][f"{world}-{spec['model']}"]
@@ -164,6 +173,10 @@ def build_video(folder, dest, workers):
         spec["link"] = prov["link"]
     train = video_fit.training(spec, raw)
     del raw
+    if world == 16:
+        from unified221.fabric124 import calibration
+
+        spec["tcp124"] = calibration(spec, train)
     inputs = read(base_dir() / "r108/videos.json")[spec["model"] + "-" + spec["res"]]
     assert digest(inputs) == spec["inputs"]
     shapes = sorted({tuple(s) for item in inputs for s in item["shapes"]})
@@ -187,7 +200,7 @@ def build_video(folder, dest, workers):
             old = min(native["trials"], key=lambda x: x["score"])
             base = describe_video(old["tasks"], spec, table)
             candidates = [
-                describe_video(physical(m["tasks"], world), spec, table)
+                describe_video(joint_placement(m["tasks"], world), spec, table)
                 for m in [old, *other["trials"]]
             ]
             item = pair(src, base, candidates, world, prov["idle_w"])

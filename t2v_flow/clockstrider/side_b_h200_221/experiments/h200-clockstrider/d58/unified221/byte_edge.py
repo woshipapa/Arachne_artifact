@@ -7,6 +7,17 @@ No timer, added stream, tensor conversion, extra copy or GPU synchronization.
 
 MODE = "r123-first-third-d2h-v1"
 TRIAL = "edge123pc360t"
+SITE_TRIAL = "edge124pc360t"
+TRIALS = (TRIAL, SITE_TRIAL)
+
+
+def verify_trial(plan, name):
+    assert name in TRIALS
+    assert ("tcp124" in plan["chronology"]) == (name == SITE_TRIAL)
+    if name == SITE_TRIAL:
+        from unified221.fabric124 import verify_binding
+
+        verify_binding(plan)
 
 
 def crossing(sizes):
@@ -51,7 +62,8 @@ def bind(host, admission, plan):
     import torch
 
     link = plan["chronology"]["release_edge"]
-    assert link["mode"] == MODE and link["trial"] == TRIAL
+    assert link["mode"] == MODE
+    verify_trial(plan, link["trial"])
     assert plan["world"] == 16 and plan["model"] == "cogvideox_5b"
     assert plan["geometry"] == [42, 48, 64]
     verify(link["byte_rule"], contract())

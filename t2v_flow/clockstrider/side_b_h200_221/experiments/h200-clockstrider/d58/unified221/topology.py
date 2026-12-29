@@ -1,4 +1,4 @@
-"""Run native GA unchanged. Use a private split enumerator only in the L1 search."""
+"""Unchanged native regressors, shared R124 topology and L1-only VAE colocation."""
 
 from collections import Counter
 from contextlib import contextmanager
@@ -57,6 +57,41 @@ def physical(tasks, world):
     return result
 
 
+def joint_placement(tasks, world):
+    if world == 16:
+        # The GA assigned physical devices using site-aware costs.
+        # Preserve every DiT rank and the original order within each gang.
+        from unified221.fabric124 import colocate
+
+        return colocate(deepcopy(tasks))
+    assert world == 8
+    return physical(tasks, world)
+
+
+@contextmanager
+def counted(scheduler):
+    """Delegate to the installed enumerator without sorting or filtering."""
+    from unified221.fabric124 import tcp
+
+    original = scheduler._generate_split_plans
+    assert original is tcp.fair_priority1_split_plans
+    counts = Counter()
+
+    def enumerate_groups(k, machine_groups):
+        options = original(k, machine_groups)
+        counts["calls"] += 1
+        for x in options:
+            assert x and min(x.values()) > 0 and sum(x.values()) == k
+            counts[f"{x.get(0,0)}+{x.get(1,0)}"] += 1
+        return options
+
+    try:
+        scheduler._generate_split_plans = enumerate_groups
+        yield counts
+    finally:
+        scheduler._generate_split_plans = original
+
+
 def search(arg):
     from ga58 import trial_set, verify
 
@@ -66,26 +101,53 @@ def search(arg):
 
     def jobs(field):
         rows = []
+        ledger = []
         for i, shape in enumerate(shapes):
             b, f, h, w = shape
             row = dict(task_id=i, dataset_id=f"{b}_{f}_{w}_{h}_{i}")
             for op in ("DIT", "VAE"):
-                row[op.lower()] = [
-                    (sp, table[tuple(shape), op, sp][field] / 1000)
-                    for sp, _ in spec["menu"]
-                ]
-            rows.append(row)
-        return rows
+                choices = []
+                for sp, ring in spec["menu"]:
+                    assert ring == 1
+                    data = table[tuple(shape), op, sp]
+                    if world == 16:
+                        from unified221.fabric124 import ga_time
 
-    native = trial_set(spec, shapes, jobs("native"), check)
-    if world == 16:
-        scheduler = verify()[0]
-        previous = scheduler._generate_split_plans
-        with local_options(scheduler) as counts:
-            joint = trial_set(spec, shapes, jobs("boost"), check)
-        assert scheduler._generate_split_plans is previous
-        assert counts["calls"] > 0
-        joint["feasible_splits"] = dict(counts)
-    else:
-        joint = trial_set(spec, shapes, jobs("boost"), check)
-    return native, joint
+                        ms, receipt = ga_time(spec, shape, op, sp, data, field)
+                        if receipt is not None:
+                            ledger.append(dict(slot=i, **receipt))
+                    else:
+                        ms = data[field]
+                    choices.append((sp, ms / 1000))
+                row[op.lower()] = choices
+            rows.append(row)
+        return rows, ledger
+
+    if world == 8:
+        assert "tcp124" not in spec
+        return tuple(
+            trial_set(spec, shapes, jobs(field)[0], check)
+            for field in ("native", "boost")
+        )
+
+    from unified221.fabric124 import require_reference, tcp, MODULE_SHA
+
+    require_reference()
+    assert world == 16 and spec["tcp124"]["sha256"] == MODULE_SHA
+    topo_fit = spec["tcp124"]["fit"]
+    scheduler = verify()[0]
+    previous = scheduler.TopologyModel.__init__, scheduler._generate_split_plans
+    result = []
+    with tcp.calibrated_topology_session(scheduler, topo_fit):
+        for field in ("native", "boost"):
+            data, ledger = jobs(field)
+            with counted(scheduler) as counts:
+                run = trial_set(spec, shapes, data, check)
+            assert counts["calls"] > 0
+            run.update(feasible_splits=dict(counts), wide=ledger, topology=topo_fit)
+            result.append(run)
+    assert previous == (
+        scheduler.TopologyModel.__init__,
+        scheduler._generate_split_plans,
+    )
+    return tuple(result)

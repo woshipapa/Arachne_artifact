@@ -11,11 +11,18 @@ PLANS = "unified-plans-2"
 SCORE = "unified-oracle-2"
 
 
+PLANS124 = "unified-plans-124"
+SCORE124 = "unified-oracle-124"
+
+
 def oracle_path(base, plan):
     pin = plan["pins"]
     assert pin in (PIN, DEEP)
     name = plan["provenance"]["pilot"]
     assert name and Path(name).name == name
+    if "tcp124" in plan.get("chronology", {}):
+        assert pin == DEEP and plan["kind"] == "video" and plan["world"] == 16
+        return base / SCORE124 / (name + ".json")
     return base / (SCORE if pin == DEEP else "unified-oracle") / (name + ".json")
 
 
@@ -60,15 +67,20 @@ def uniform_floor(tasks, balanced):
 
 def check_application(plan):
     """Reject mismatched reference bytes, unsupported targets or an unsafe cap."""
-    assert plan["kind"] == "video"
     from register import CLOCKS, filehash
     from unified221.registry import DEVICE, LOCK
 
+    if "tcp124" in plan["chronology"]:
+        from unified221.fabric124 import verify_binding
+
+        assert plan["pins"] == DEEP
+        verify_binding(plan)
     rev = plan["chronology"].get("revision")
     if plan["pins"] == PIN:
         assert rev is None
         return
     assert plan["pins"] == DEEP and rev["pin"] == DEEP
+    assert plan["kind"] == "video"
     assert rev["lock"] == {k: ("8cb73cf7ba8a50b014d4f24730c20a8792579936b99249adc3d23d2fd76c7b81" if k == "flexsp_comm_barrier_r123.py" else filehash(Path(__file__).parent / k)) for k in LOCK}
     assert rev["uniform"] == dict(margin=1.12, alpha=0.80)
     assert rev["vae"] == "VAERegimeModelR120"
