@@ -44,6 +44,7 @@ class ArachneUnifiedConfig:
     phase_attributed_feedback: bool = True
     timer_pre_unlock: bool = True
     extended_bridge: bool = True
+    same_card_dit_reuse_guard: bool = True
     physical_remap: bool = False
     short_bridge_ms: float = 50.0
     comm_alpha: float = 0.05
@@ -76,6 +77,34 @@ class ArachneUnifiedPolicy:
         self.fence_parks = 0
         self.tail_parks = 0
         self.critical_guards = 0
+        self.dit_reuse_guards = 0
+
+    @staticmethod
+    def reused_dit_protected_tasks(tasks: Sequence[dict]) -> set[str]:
+        """Return task names (and same-clip VAE/text ancestors) sharing GPUs with a second DiT (`T52`)."""
+        dit_counts_by_gpu: dict[int, list[dict]] = {}
+        for t in tasks:
+            op = str(t.get("op", t.get("task_op", ""))).upper()
+            if "DIT" in op or "DIT" in str(t.get("name", "")).upper():
+                for g in t.get("gpus", ()):
+                    dit_counts_by_gpu.setdefault(int(g), []).append(t)
+        reused_gpus = {g for g, dlist in dit_counts_by_gpu.items() if len(dlist) >= 2}
+        if not reused_gpus:
+            return set()
+        protected: set[str] = set()
+        reused_clips: set[str] = set()
+        for t in tasks:
+            name = str(t.get("name", ""))
+            gpus = {int(g) for g in t.get("gpus", ())}
+            if gpus & reused_gpus:
+                protected.add(name)
+                if "_r" in name:
+                    reused_clips.add(name.split("_VAE")[0].split("_DIT")[0].split("_TEXT")[0])
+        for t in tasks:
+            name = str(t.get("name", ""))
+            if any(name.startswith(pref) for pref in reused_clips):
+                protected.add(name)
+        return protected
 
     def prepare_dag_tasks(self, tasks: Sequence[dict]) -> list[dict]:
         """Apply declared 8+8 physical rank permutation on 2x8 clusters (`FLOP_r == 1.0`)."""
@@ -97,9 +126,18 @@ class ArachneUnifiedPolicy:
         rung_power_w: Mapping[int, float],
         sm_eff_mhz_boost: float | None = None,
         is_warmup: bool = False,
+        has_same_card_dit_reuse: bool = False,
     ) -> dict:
         if is_warmup:
             return {"mhz": 0, "reason": "warmup", "sigma": u123.compute_fraction_sigma(sm_ms, comm_ms)}
+        if self.cfg.same_card_dit_reuse_guard and has_same_card_dit_reuse:
+            self.dit_reuse_guards += 1
+            return {
+                "mhz": 0,
+                "reason": "t52_same_card_dit_reuse_protected",
+                "sigma": u123.compute_fraction_sigma(sm_ms, comm_ms),
+                "saved_j": 0.0,
+            }
         choice = u123.comm_inelastic_clock_choice(
             profile=self.dev,
             sm_ms=sm_ms,
@@ -150,9 +188,13 @@ class ArachneUnifiedPolicy:
         n_gpus: int,
         next_mhz: int,
         queue_quiescent: bool,
+        has_same_card_dit_reuse: bool = False,
     ) -> dict:
         if not self.cfg.fence_park:
             return {"park": False, "park_mhz": 0, "reason": "disabled", "net_saved_j": 0.0}
+        if self.cfg.same_card_dit_reuse_guard and has_same_card_dit_reuse:
+            self.dit_reuse_guards += 1
+            return {"park": False, "park_mhz": 0, "reason": "t52_same_card_dit_reuse_protected", "net_saved_j": 0.0}
         plan = u123.noncritical_barrier_park_plan(
             profile=self.dev,
             predicted_wait_ms=predicted_wait_ms,
@@ -203,6 +245,7 @@ class ArachneUnifiedPolicy:
             "fence_parks": self.fence_parks,
             "tail_parks": self.tail_parks,
             "critical_guards": self.critical_guards,
+            "dit_reuse_guards": self.dit_reuse_guards,
             "closed_loop_updates": self.closed_loop.applied_updates,
             "closed_loop_phase_vetoes": self.closed_loop.phase_vetoes,
             "closed_loop_unrelated_ignored": self.closed_loop.unrelated_ignored,

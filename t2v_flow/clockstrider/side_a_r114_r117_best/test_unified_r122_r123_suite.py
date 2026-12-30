@@ -240,15 +240,17 @@ class UnifiedR123SuiteTests(unittest.TestCase):
         self.assertIn({0: 3, 1: 3}, splits6)
         self.assertTrue(all(0 not in p.values() and sum(p.values()) == 6 for p in splits6))
 
-        # 2.83 GB/s LAN TCP resolves to task_pooled (~1.5x-1.7x), while <1 GB/s Gloo/TCP resolves to dit_only (~40x+)
+        # 2.83 GB/s LAN TCP resolves to task_pooled preserving native B=1.479047 (~1.14x aligned penalty, T46),
+        # while <1 GB/s Gloo/TCP resolves to dit_only (~40x+)
         lan_obs = [
             {"op": "VAE", "sp": 4, "intra_ms": 100.0, "cross_aligned_ms": 100.0},
             {"op": "DIT", "sp": 4, "intra_ms": 1000.0, "cross_aligned_ms": 2600.0},
         ]
         lan_fit = topo124.fit_arachne_topology_params(lan_obs, mode="auto", inter_bw_gbps=2.83)
         self.assertEqual(lan_fit["resolved_mode"], "task_pooled")
-        self.assertGreater(lan_fit["aligned_penalty_by_sp"][4], 1.50)
-        self.assertLess(lan_fit["aligned_penalty_by_sp"][4], 2.00)
+        self.assertAlmostEqual(lan_fit["fit_params"][4]["B"], 1.479047, places=5)
+        self.assertGreater(lan_fit["aligned_penalty_by_sp"][4], 1.10)
+        self.assertLess(lan_fit["aligned_penalty_by_sp"][4], 1.30)
 
         wan_obs = [
             {"op": "VAE", "sp": 6, "intra_ms": 0.7, "cross_aligned_ms": 0.7},
@@ -278,6 +280,33 @@ class UnifiedR123SuiteTests(unittest.TestCase):
             self.assertIn({0: 4}, _DummySched._generate_split_plans(4, groups))
         t_restored = _DummySched.TopologyModel("fit_results.json")
         self.assertAlmostEqual(t_restored.default_params["A"], 0.211386, places=5)
+
+    def test_t52_same_card_dit_reuse_and_ancestor_guard_on_b300(self) -> None:
+        import arachne_best_r122_portable as ab122
+        pol = ab122.ArachneUnifiedPolicy(ab122.ArachneUnifiedConfig.default_for("b300", 8))
+        dag = [
+            {"name": "1_17_640_360_r0_VAE_g01", "op": "VAE", "gpus": [0, 1]},
+            {"name": "1_17_640_360_r0_DIT_g23", "op": "DIT", "gpus": [2, 3]},
+            {"name": "1_33_640_360_r1_VAE_g45", "op": "VAE", "gpus": [4, 5]},
+            {"name": "1_33_640_360_r1_DIT_g23", "op": "DIT", "gpus": [2, 3]},
+        ]
+        prot = pol.reused_dit_protected_tasks(dag)
+        self.assertIn("1_17_640_360_r0_VAE_g01", prot)
+        self.assertIn("1_17_640_360_r0_DIT_g23", prot)
+        self.assertIn("1_33_640_360_r1_DIT_g23", prot)
+        dec = pol.decide_task_mhz(
+            task_op="VAE", shape_bucket="360p", sp=2, sm_ms=200.0, comm_ms=20.0,
+            boost_power_w=900.0, path_slack_ms=250.0,
+            rung_comp_stretch={1650: 1.04, 1500: 1.09, 1350: 1.15},
+            rung_power_w={1650: 680.0, 1500: 590.0, 1350: 510.0},
+            has_same_card_dit_reuse=True,
+        )
+        self.assertEqual((dec["mhz"], dec["reason"]), (0, "t52_same_card_dit_reuse_protected"))
+        fp = pol.plan_fence_park(
+            predicted_wait_ms=400.0, wait_power_w=310.0, n_gpus=2, next_mhz=0,
+            queue_quiescent=True, has_same_card_dit_reuse=True,
+        )
+        self.assertFalse(fp["park"])
 
         # Work-conserving VAE -> DiT same-node co-location
         tasks = [
